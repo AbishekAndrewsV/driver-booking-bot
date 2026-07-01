@@ -1,10 +1,11 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { getBookings, getAllBookings, cancelBooking, createBooking } from '../api.js';
+import { getBookings, getAllBookings, cancelBooking, createBooking, checkAvailability } from '../api.js';
 import {
   Search, Trash2, Plus, Loader, X, RefreshCw,
   Download, CheckSquare, Square, Filter, ChevronDown,
 } from 'lucide-react';
 import dayjs from 'dayjs';
+import PageHeader from '../components/PageHeader.jsx';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -25,7 +26,7 @@ const Input = ({ label, ...props }) => (
 );
 
 const exportCSV = (rows) => {
-  const header = 'Ref,Customer,Phone,Slot,Start,End';
+  const header = 'Ref,Customer,Email,Slot,Start,End';
   const lines  = rows.map(b =>
     [b.bookingRef, b.customerName, b.customerPhone, b.displaySlot, b.startISO, b.endISO]
       .map(v => `"${String(v ?? '').replace(/"/g, '""')}"`)
@@ -143,38 +144,37 @@ export default function Bookings() {
 
   return (
     <div>
-      {/* ── Header ── */}
-      <div className="flex items-center justify-between mb-1">
-        <h1 className="text-xl font-bold text-white">Bookings</h1>
-        <div className="flex gap-2">
-          <button onClick={loadAll}
-            className="p-2 bg-gray-800 hover:bg-gray-700 text-gray-300 rounded-lg transition-colors">
-            <RefreshCw size={14} />
-          </button>
-          <button
-            onClick={() => exportCSV(selected.size > 0 ? visible.filter(b => selected.has(b.bookingRef)) : visible)}
-            className="flex items-center gap-1.5 bg-gray-800 hover:bg-gray-700 text-gray-300 text-sm px-3 py-2 rounded-lg transition-colors"
-          >
-            <Download size={14} />
-            Export{selected.size > 0 ? ` (${selected.size})` : ''}
-          </button>
-          <button onClick={() => setShowForm(true)}
-            className="flex items-center gap-1.5 bg-brand-600 hover:bg-brand-700 text-white text-sm font-medium px-3 py-2 rounded-lg transition-colors">
-            <Plus size={15} /> New
-          </button>
-        </div>
-      </div>
-      <p className="text-sm text-gray-500 mb-4">
-        {mode === 'all'
+      <PageHeader
+        title="Bookings"
+        subtitle={mode === 'all'
           ? `${visible.length} booking${visible.length !== 1 ? 's' : ''}`
           : `Results for ${phone}`}
-      </p>
+        actions={
+          <div className="flex gap-2">
+            <button onClick={loadAll}
+              className="p-2 bg-gray-800 hover:bg-gray-700 text-gray-300 rounded-lg transition-colors">
+              <RefreshCw size={14} />
+            </button>
+            <button
+              onClick={() => exportCSV(selected.size > 0 ? visible.filter(b => selected.has(b.bookingRef)) : visible)}
+              className="flex items-center gap-1.5 bg-gray-800 hover:bg-gray-700 text-gray-300 text-sm px-3 py-2 rounded-lg transition-colors"
+            >
+              <Download size={14} />
+              Export{selected.size > 0 ? ` (${selected.size})` : ''}
+            </button>
+            <button onClick={() => setShowForm(true)}
+              className="flex items-center gap-1.5 bg-brand-600 hover:bg-brand-700 text-white text-sm font-medium px-3 py-2 rounded-lg transition-colors">
+              <Plus size={15} /> New
+            </button>
+          </div>
+        }
+      />
 
       {/* ── Search + filter bar ── */}
       <div className="flex gap-2 mb-3">
         <input
           type="text"
-          placeholder="Filter by phone… (blank = all)"
+          placeholder="Filter by email… (blank = all)"
           value={phone}
           onChange={e => setPhone(e.target.value)}
           onKeyDown={e => e.key === 'Enter' && search()}
@@ -285,7 +285,9 @@ export default function Bookings() {
                 {b.displaySlot}
               </div>
               <div className="hidden md:block w-36 text-xs text-gray-500 truncate">
-                {b.customerName}
+                <div>{b.customerName}</div>
+                {b.customerPhone && <div className="font-mono">{b.customerPhone}</div>}
+                {b.customerEmail && <div className="font-mono">{b.customerEmail}</div>}
               </div>
               <button onClick={() => handleCancel(b.bookingRef)}
                 className="p-1.5 text-gray-600 hover:text-rose-400 hover:bg-rose-950 rounded-lg transition-colors">
@@ -310,27 +312,44 @@ export default function Bookings() {
 // ── Create Booking Modal ──────────────────────────────────────────────────────
 
 function CreateBookingModal({ onClose, onCreated }) {
-  const tomorrow = dayjs().add(1, 'day');
   const [form, setForm] = useState({
+    customerEmail: '',
     customerPhone: '',
     customerName:  '',
-    date:          tomorrow.format('YYYY-MM-DD'),
-    startTime:     '08:00',
-    endTime:       '09:00',
+    date:          dayjs().add(1, 'day').format('YYYY-MM-DD'),
+    startTime:     '',
   });
-  const [loading, setLoading] = useState(false);
-  const [error,   setError]   = useState('');
-  const set = (k, v) => setForm(prev => ({ ...prev, [k]: v }));
+  const [duration, setDuration] = useState(null); // 1 or 2
+  const [loading,  setLoading]  = useState(false);
+  const [error,    setError]    = useState('');
+
+  const set = (k, v) => {
+    setForm(prev => ({ ...prev, [k]: v }));
+    if (k === 'startTime') { setDuration(null); setError(''); }
+  };
+
+  const endTime = form.startTime && duration
+    ? dayjs(`${form.date}T${form.startTime}`).add(duration, 'hour').format('HH:mm')
+    : null;
+
+  const summary = form.startTime && duration
+    ? `${dayjs(`${form.date}T${form.startTime}`).format('h:mm A')} – ${dayjs(`${form.date}T${endTime}`).format('h:mm A')} (${duration}h)`
+    : null;
 
   const submit = async () => {
+    if (!form.startTime) return setError('Please pick a start time.');
+    if (!duration)       return setError('Please select a slot duration.');
+    if (!form.customerName.trim())                                return setError('Customer name is required.');
+    if (!form.customerEmail.trim() && !form.customerPhone.trim()) return setError('At least one of email or phone is required.');
     setLoading(true);
     setError('');
     try {
       const startISO = dayjs(`${form.date}T${form.startTime}`).toISOString();
-      const endISO   = dayjs(`${form.date}T${form.endTime}`).toISOString();
+      const endISO   = dayjs(`${form.date}T${endTime}`).toISOString();
       const res = await createBooking({
-        customerPhone: form.customerPhone,
-        customerName:  form.customerName || 'Admin Booking',
+        customerEmail: form.customerEmail.trim() || undefined,
+        customerPhone: form.customerPhone.trim() || undefined,
+        customerName:  form.customerName.trim(),
         startISO,
         endISO,
       });
@@ -345,38 +364,77 @@ function CreateBookingModal({ onClose, onCreated }) {
   return (
     <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4">
       <div className="bg-gray-900 border border-gray-800 rounded-xl w-full max-w-md p-6 animate-fade-in">
+
         <div className="flex items-center justify-between mb-5">
           <h2 className="text-base font-semibold text-white">New Booking</h2>
           <button onClick={onClose} className="text-gray-500 hover:text-white"><X size={18} /></button>
         </div>
-        <div className="space-y-3">
-          <Input label="Customer Phone" placeholder="919876543210"
-            value={form.customerPhone} onChange={e => set('customerPhone', e.target.value)} />
-          <Input label="Customer Name (optional)" placeholder="John Doe"
+
+        <div className="space-y-4">
+          <Input label="Customer Name" placeholder="John Doe"
             value={form.customerName} onChange={e => set('customerName', e.target.value)} />
-          <Input label="Date" type="date" min={dayjs().format('YYYY-MM-DD')}
+          <Input label="Customer Email" placeholder="customer@example.com" type="email"
+            value={form.customerEmail} onChange={e => set('customerEmail', e.target.value)} />
+          <Input label="Customer Phone" placeholder="+91 9876543210"
+            value={form.customerPhone} onChange={e => set('customerPhone', e.target.value)} />
+          <Input label="Pickup Date" type="date" min={dayjs().format('YYYY-MM-DD')}
             value={form.date} onChange={e => set('date', e.target.value)} />
-          <div className="grid grid-cols-2 gap-3">
-            <Input label="Start Time" type="time"
-              value={form.startTime} onChange={e => set('startTime', e.target.value)} />
-            <Input label="End Time" type="time"
-              value={form.endTime} onChange={e => set('endTime', e.target.value)} />
+
+          {/* Step 1 — pick start time */}
+          <div>
+            <label className="block text-xs text-gray-400 mb-1">
+              Start Time <span className="text-gray-600">(Step 1)</span>
+            </label>
+            <input
+              type="time"
+              value={form.startTime}
+              onChange={e => set('startTime', e.target.value)}
+              className="w-full bg-gray-800 border border-gray-700 text-white rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-brand-500"
+            />
           </div>
+
+          {/* Step 2 — pick duration, shown only after start time is set */}
+          {form.startTime && (
+            <div>
+              <label className="block text-xs text-gray-400 mb-1">
+                Duration <span className="text-gray-600">(Step 2)</span>
+              </label>
+              <select
+                value={duration ?? ''}
+                onChange={e => setDuration(Number(e.target.value))}
+                className="w-full bg-gray-800 border border-gray-700 text-white rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-brand-500"
+              >
+                <option value="" disabled>Select hours…</option>
+                {Array.from({ length: 14 }, (_, i) => i + 1).map(h => (
+                  <option key={h} value={h}>{h} Hour{h > 1 ? 's' : ''}</option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {/* Summary */}
+          {summary && (
+            <div className="bg-brand-950 border border-brand-800 rounded-lg px-4 py-3 text-sm text-brand-300">
+              📅 {dayjs(form.date).format('ddd, D MMM YYYY')} • {summary}
+            </div>
+          )}
         </div>
+
         {error && (
           <div className="mt-3 bg-rose-950 border border-rose-800 text-rose-400 text-xs rounded-lg px-3 py-2">
             {error}
           </div>
         )}
+
         <div className="flex gap-3 mt-5">
           <button onClick={onClose}
             className="flex-1 bg-gray-800 hover:bg-gray-700 text-white text-sm py-2 rounded-lg transition-colors">
             Cancel
           </button>
-          <button onClick={submit} disabled={loading}
+          <button onClick={submit} disabled={loading || !form.startTime || !duration}
             className="flex-1 flex items-center justify-center gap-2 bg-brand-600 hover:bg-brand-700 disabled:opacity-50 text-white text-sm py-2 rounded-lg transition-colors">
             {loading && <Loader size={14} className="animate-spin" />}
-            Create
+            Create Booking
           </button>
         </div>
       </div>

@@ -26,12 +26,16 @@ const availabilityBodySchema = z.object({
 const createBookingBodySchema = z.object({
   startISO:      z.string().datetime({ message: 'startISO must be a valid ISO 8601 datetime' }),
   endISO:        z.string().datetime({ message: 'endISO must be a valid ISO 8601 datetime' }),
+  customerEmail: z.string().email().optional(),
   customerPhone: z
     .string()
-    .min(7, 'customerPhone is required')
-    .regex(/^\+?[\d\s\-()@.]+$/, 'customerPhone must contain only valid characters'),
-  customerName: z.string().min(1).max(100).optional().default('Admin Booking'),
-});
+    .regex(/^\+?[\d\s\-()]+$/, 'customerPhone must be a valid phone number')
+    .optional(),
+  customerName:  z.string().min(1, 'customerName is required').max(100),
+}).refine(
+  (d) => d.customerEmail || d.customerPhone,
+  { message: 'Either customerEmail or customerPhone is required' }
+);
 
 const adminCancelSchema = z.object({
   customerPhone: z.string().min(7).optional(),
@@ -124,8 +128,9 @@ const checkAvailability = async (req, res) => {
     date:        parsedDate.dateStr,
     dateDisplay: availability.dateDisplay,
     hasSlots:    availability.hasSlots,
-    slotCount:   availability.slots.length,
+    slotCount:   availability.hourSlots.length,
     slots:       availability.slots,
+    hourSlots:   availability.hourSlots,
   });
 };
 
@@ -133,12 +138,12 @@ const createBookingAdmin = async (req, res) => {
   const bodyParsed = createBookingBodySchema.safeParse(req.body);
   if (!bodyParsed.success) return fail(res, formatZodErrors(bodyParsed.error));
 
-  const { startISO, endISO, customerPhone, customerName } = bodyParsed.data;
+  const { startISO, endISO, customerEmail, customerPhone, customerName } = bodyParsed.data;
 
   if (new Date(endISO) <= new Date(startISO)) return fail(res, 'endISO must be after startISO');
   if (new Date(startISO) <= new Date())        return fail(res, 'startISO must be in the future');
 
-  const result = await createBooking({ startISO, endISO, customerPhone, customerName });
+  const result = await createBooking({ startISO, endISO, customerEmail, customerPhone, customerName });
   if (!result.success) return fail(res, result.error);
   return ok(res, { booking: result.booking }, 201);
 };

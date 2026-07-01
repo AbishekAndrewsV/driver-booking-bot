@@ -1,320 +1,345 @@
 /**
  * utils/messageParser.js
- * ─────────────────────────────────────────────────────────────────────────────
- * WhatsApp message command parser.
- *
- * Responsibilities:
- *   - Receive raw message text from a WhatsApp user
- *   - Identify which command (intent) the user is expressing
- *   - Extract structured arguments from the message
- *   - Return a clean ParsedCommand object for the controller to dispatch
+ * Google Chat command parser — slash command edition.
  *
  * Supported commands:
- *   availability today
- *   availability tomorrow
- *   availability 10-Jul-2026
- *
- *   book 10-Jul-2026 8am-11am
- *   book today 2pm-5pm
- *   book tomorrow 09:00-13:00
- *
- *   cancel BK-xxxxxxxx
- *
- *   my bookings
- *
- *   help  (or any unrecognised input)
- *
- * Design notes:
- *   - All matching is case-insensitive.
- *   - Patterns are tried in priority order (most specific first).
- *   - The parser is pure — it does NOT call any external service. It only
- *     identifies intent and extracts raw tokens. Validation of dates/times
- *     happens downstream in dateParser.js and the calendar service.
- * ─────────────────────────────────────────────────────────────────────────────
+ *   /help
+ *   /available
+ *   /available today|tomorrow|DD/MM/YYYY|DD-MM-YYYY
+ *   /available this week
+ *   /available next week
+ *   /book DD/MM/YYYY 8am 3          ← NEW: start time + num hours
+ *   /book DD/MM/YYYY 8am-11am       ← legacy: time range still works
+ *   /cancel BK-xxxxxxxx
+ *   /cancel all
+ *   /mybookings
+ *   /status BK-xxxxxxxx
+ *   /today
+ *   /upcoming
+ *   /driverlogin 1|2
+ *   /driverlogout
+ *   /myslots
  */
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Intent constants — used as discriminated union tags throughout the app
-// ─────────────────────────────────────────────────────────────────────────────
 
 export const INTENTS = Object.freeze({
-  AVAILABILITY: 'AVAILABILITY',
-  BOOK:         'BOOK',
-  CANCEL:       'CANCEL',
-  MY_BOOKINGS:  'MY_BOOKINGS',
-  HELP:         'HELP',
-  UNKNOWN:      'UNKNOWN',
+  AVAILABILITY:      'AVAILABILITY',
+  AVAILABILITY_WEEK: 'AVAILABILITY_WEEK',
+  AVAILABILITY_NEXT: 'AVAILABILITY_NEXT',
+  BOOK:              'BOOK',
+  CANCEL:            'CANCEL',
+  CANCEL_ALL:        'CANCEL_ALL',
+  STATUS:            'STATUS',
+  MY_BOOKINGS:       'MY_BOOKINGS',
+  UPCOMING:          'UPCOMING',
+  HELP:              'HELP',
+  DRIVER_LOGIN:      'DRIVER_LOGIN',
+  DRIVER_LOGOUT:     'DRIVER_LOGOUT',
+  MY_SLOTS:          'MY_SLOTS',
+  PHONE_NUMBER:      'PHONE_NUMBER',
+  UNKNOWN:           'UNKNOWN',
 });
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Command pattern definitions
-// Each entry has:
-//   intent   — one of INTENTS
-//   pattern  — RegExp tested against the normalised message
-//   extract  — function that pulls structured args out of the regex match
-// ─────────────────────────────────────────────────────────────────────────────
+// ── Tokens ────────────────────────────────────────────────────────────────────
 
-/**
- * Booking reference pattern — BK- followed by 8 hex chars (UUID prefix).
- * Example: BK-3f2504e0
- */
 const BOOKING_REF_PATTERN = /BK-[0-9a-f]{8}/i;
 
-/**
- * Date token — matches explicit dates or relative keywords.
- * Examples: "today", "tomorrow", "10-Jul-2026", "2026-07-10", "10/07/2026"
- */
-const DATE_TOKEN = /today|tomorrow|(?:\d{1,2}[-/]\w+[-/]\d{2,4})|(?:\d{4}-\d{2}-\d{2})/i;
+// Matches: tdy, today, tmrw, tomorrow, DD/MM/YYYY, DD-MM-YYYY, DD-MMM-YYYY, YYYY-MM-DD
+const DATE_TOKEN = /tdy|today|tmrw|tomorrow|(?:\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4})|(?:\d{1,2}[\/\-]\w+[\/\-]\d{2,4})|(?:\d{4}-\d{2}-\d{2})/i;
 
-/**
- * Time range token — matches patterns like "8am-11am", "08:00-17:00", "2pm-5:30pm".
- */
-const TIME_RANGE_TOKEN = /\d{1,2}(?::\d{2})?\s*(?:am|pm)?\s*[-–to]+\s*\d{1,2}(?::\d{2})?\s*(?:am|pm)?/i;
+// Matches: 8am-11am, 8:30am-11pm, 08:00-17:00, 2 pm - 5 pm
+const TIME_RANGE_TOKEN = /\d{1,2}(?::\d{2})?\s*(?:am|pm)?\s*[-–]\s*\d{1,2}(?::\d{2})?\s*(?:am|pm)?/i;
 
-// ── Pattern table (evaluated top-to-bottom, first match wins) ─────────────────
+// Matches a single start time: 8am, 14:00, 2:30pm
+const START_TIME_TOKEN = /\d{1,2}(?::\d{2})?\s*(?:am|pm)?/i;
+
+// ── Pattern table ─────────────────────────────────────────────────────────────
 
 const COMMAND_PATTERNS = [
 
-  // ── "my bookings" / "mybookings" / "show bookings" / "list bookings" ───────
+  // /help
   {
-    intent: INTENTS.MY_BOOKINGS,
-    pattern: /^(?:my\s+bookings?|show\s+(?:my\s+)?bookings?|list\s+(?:my\s+)?bookings?|view\s+(?:my\s+)?bookings?)$/i,
+    intent:  INTENTS.HELP,
+    pattern: /^\/help$/i,
     extract: () => ({}),
   },
 
-  // ── "help" / "hi" / "hello" / "start" / "menu" ───────────────────────────
+  // /today  — shortcut for /available today
   {
-    intent: INTENTS.HELP,
-    pattern: /^(?:help|hi|hello|hey|start|menu|commands?|what can you do)$/i,
+    intent:  INTENTS.AVAILABILITY,
+    pattern: /^\/today$/i,
+    extract: () => ({ dateStr: 'today' }),
+  },
+
+  // /upcoming  — user's next upcoming booking
+  {
+    intent:  INTENTS.UPCOMING,
+    pattern: /^\/upcoming$/i,
     extract: () => ({}),
   },
 
-  // ── "cancel BK-xxxxxxxx" ──────────────────────────────────────────────────
+  // /mybookings
   {
-    intent: INTENTS.CANCEL,
-    pattern: /^cancel\s+(BK-[0-9a-f]{8})/i,
+    intent:  INTENTS.MY_BOOKINGS,
+    pattern: /^\/mybookings$/i,
+    extract: () => ({}),
+  },
+
+  // /myslots  — driver's own schedule
+  {
+    intent:  INTENTS.MY_SLOTS,
+    pattern: /^\/myslots$/i,
+    extract: () => ({}),
+  },
+
+  // /driverlogin 1  or  /driverlogin 2
+  {
+    intent:  INTENTS.DRIVER_LOGIN,
+    pattern: /^\/driverlogin\s+(\d+)$/i,
+    extract: (match) => ({ driverId: parseInt(match[1], 10) }),
+  },
+
+  // /driverlogout
+  {
+    intent:  INTENTS.DRIVER_LOGOUT,
+    pattern: /^\/driverlogout$/i,
+    extract: () => ({}),
+  },
+
+  // /phnum +91 9876543210  — register phone number
+  {
+    intent:  INTENTS.PHONE_NUMBER,
+    pattern: /^\/phnum\s+(\+?[\d\s\-]{7,20})$/i,
+    extract: (match) => ({ phoneNumber: match[1].trim() }),
+  },
+
+  // /status BK-xxxxxxxx
+  {
+    intent:  INTENTS.STATUS,
+    pattern: /^\/status\s+(BK-[0-9a-f]{8})$/i,
+    extract: (match) => ({ bookingRef: match[1].toLowerCase() }),
+  },
+
+  // /cancel all
+  {
+    intent:  INTENTS.CANCEL_ALL,
+    pattern: /^\/cancel\s+all$/i,
+    extract: () => ({}),
+  },
+
+  // /cancel BK-xxxxxxxx
+  {
+    intent:  INTENTS.CANCEL,
+    pattern: /^\/cancel\s+(BK-[0-9a-f]{8})$/i,
+    extract: (match) => ({ bookingRef: match[1].toLowerCase() }),
+  },
+
+  // /available next month
+  {
+    intent:  INTENTS.AVAILABILITY,
+    pattern: /^\/available\s+next\s+month$/i,
+    extract: () => ({ noDate: true, monthRef: 'next' }),
+  },
+
+  // /available <month name>  or  /available <month name> <year>
+  // e.g.  /available july   /available august 2026
+  {
+    intent:  INTENTS.AVAILABILITY,
+    pattern: /^\/available\s+(january|february|march|april|may|june|july|august|september|october|november|december)(?:\s+(\d{4}))?$/i,
     extract: (match) => ({
-      bookingRef: match[1].toUpperCase(),
+      noDate:     true,
+      monthRef:   match[1].toLowerCase(),
+      monthYear:  match[2] ? parseInt(match[2], 10) : null,
     }),
   },
 
-  // ── "book <date> <time-range>" ────────────────────────────────────────────
-  // Examples:
-  //   book today 8am-11am
-  //   book tomorrow 14:00-17:00
-  //   book 10-Jul-2026 2pm-5:30pm
+  // /available this week
   {
-    intent: INTENTS.BOOK,
-    pattern: new RegExp(
-      `^book\\s+(${DATE_TOKEN.source})\\s+(${TIME_RANGE_TOKEN.source})$`,
-      'i'
-    ),
-    extract: (match, raw) => {
-      // Re-extract date and time range tokens from the raw text because
-      // the combined regex capture groups can be unreliable with alternations.
-      const withoutCommand = raw.replace(/^book\s+/i, '').trim();
-      const timeRangeMatch = withoutCommand.match(TIME_RANGE_TOKEN);
-      const timeRange      = timeRangeMatch ? timeRangeMatch[0].trim() : null;
-      const dateStr        = timeRange
-        ? withoutCommand.slice(0, withoutCommand.lastIndexOf(timeRange)).trim()
-        : null;
+    intent:  INTENTS.AVAILABILITY_WEEK,
+    pattern: /^\/available\s+this\s+week$/i,
+    extract: () => ({ week: 'this' }),
+  },
 
-      return { dateStr, timeRange };
+  // /available next week
+  {
+    intent:  INTENTS.AVAILABILITY_WEEK,
+    pattern: /^\/available\s+next\s+week$/i,
+    extract: () => ({ week: 'next' }),
+  },
+
+  // /available tomorrow
+  {
+    intent:  INTENTS.AVAILABILITY,
+    pattern: /^\/available\s+(tmrw|tomorrow)$/i,
+    extract: () => ({ dateStr: 'tomorrow' }),
+  },
+
+  // /available DD/MM/YYYY or other date formats
+  {
+    intent:  INTENTS.AVAILABILITY,
+    pattern: new RegExp(`^\\/available\\s+(${DATE_TOKEN.source})$`, 'i'),
+    extract: (match) => ({ dateStr: match[1].trim() }),
+  },
+
+  // /available  (no date → month calendar view)
+  {
+    intent:  INTENTS.AVAILABILITY,
+    pattern: /^\/available$/i,
+    extract: () => ({ dateStr: 'today', noDate: true }),
+  },
+
+  // NEW: /book <date> <startTime> <numHours>
+  // e.g.  /book 30/06/2026 8am 3   /book today 2pm 2   /book tomorrow 14:00 4
+  {
+    intent:  INTENTS.BOOK,
+    pattern: /^\/book\s+(tdy|today|tmrw|tomorrow|\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4})\s+(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)\s+(\d{1,2})$/i,
+    extract: (match) => {
+      const raw = match[1].toLowerCase();
+      const dateStr = raw === 'tdy' ? 'today' : raw === 'tmrw' ? 'tomorrow' : match[1];
+      return {
+        dateStr,
+        startTime: match[2].trim(),
+        numHours:  parseInt(match[3], 10),
+      };
     },
   },
 
-  // ── "availability <date>" ─────────────────────────────────────────────────
-  // Examples:
-  //   availability today
-  //   availability tomorrow
-  //   availability 10-Jul-2026
-  //   check availability tomorrow
-  //   available today
+  // LEGACY: /book DD/MM/YYYY 8am-11am
   {
-    intent: INTENTS.AVAILABILITY,
-    pattern: new RegExp(
-      `^(?:check\\s+)?(?:availability|available|avail|avl)\\s+(${DATE_TOKEN.source}.*)$`,
-      'i'
-    ),
-    extract: (match) => ({
-      dateStr: match[1].trim(),
-    }),
+    intent:  INTENTS.BOOK,
+    pattern: new RegExp(`^\\/book\\s+(tdy|today|tmrw|tomorrow|${DATE_TOKEN.source})\\s+(${TIME_RANGE_TOKEN.source})$`, 'i'),
+    extract: (match, raw) => {
+      const withoutCmd  = raw.replace(/^\/book\s+/i, '').trim();
+      const timeMatch   = withoutCmd.match(TIME_RANGE_TOKEN);
+      const timeRange   = timeMatch ? timeMatch[0].trim() : null;
+      const rawDate     = timeRange
+        ? withoutCmd.slice(0, withoutCmd.lastIndexOf(timeRange)).trim()
+        : null;
+      const dateStr = rawDate?.toLowerCase() === 'tdy' ? 'today'
+        : rawDate?.toLowerCase() === 'tmrw' ? 'tomorrow'
+        : rawDate;
+      return { dateStr, timeRange };
+    },
   },
 ];
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Main parser function
-// ─────────────────────────────────────────────────────────────────────────────
+// ── Main parser ───────────────────────────────────────────────────────────────
 
-/**
- * parseMessage()
- * ───────────────────────────────────────────────────────────────────────────
- * Parses a raw WhatsApp message string into a structured ParsedCommand object.
- *
- * @param {string} rawText - The raw text content of the WhatsApp message
- * @returns {ParsedCommand}
- *
- * @typedef  {object} ParsedCommand
- * @property {string}  intent      - One of INTENTS.*
- * @property {string}  raw         - Original trimmed message text
- * @property {string}  normalised  - Lowercased, whitespace-collapsed text
- * @property {object}  args        - Extracted arguments (intent-specific)
- * @property {boolean} recognised  - false if no pattern matched
- *
- * Args shape by intent:
- *   AVAILABILITY : { dateStr: string }
- *   BOOK         : { dateStr: string, timeRange: string }
- *   CANCEL       : { bookingRef: string }
- *   MY_BOOKINGS  : {}
- *   HELP         : {}
- *   UNKNOWN      : {}
- */
 const parseMessage = (rawText) => {
-  // ── Normalise input ───────────────────────────────────────────────────────
   const raw        = (rawText ?? '').trim();
   const normalised = raw.replace(/\s+/g, ' ').toLowerCase();
 
   if (!raw) {
-    return {
-      intent:      INTENTS.UNKNOWN,
-      raw:         '',
-      normalised:  '',
-      args:        {},
-      recognised:  false,
-    };
+    return { intent: INTENTS.UNKNOWN, raw: '', normalised: '', args: {}, recognised: false };
   }
 
-  // ── Try each pattern in priority order ───────────────────────────────────
   for (const { intent, pattern, extract } of COMMAND_PATTERNS) {
     const match = raw.match(pattern);
     if (match) {
-      return {
-        intent,
-        raw,
-        normalised,
-        args:       extract(match, raw),
-        recognised: true,
-      };
+      return { intent, raw, normalised, args: extract(match, raw), recognised: true };
     }
   }
 
-  // ── No pattern matched — check if it looks like a partial command ─────────
-  // This gives more helpful error messages than the generic "I don't understand"
   const partialIntent = detectPartialIntent(normalised);
-
-  return {
-    intent:      INTENTS.UNKNOWN,
-    raw,
-    normalised,
-    args:        { partialIntent },
-    recognised:  false,
-  };
+  return { intent: INTENTS.UNKNOWN, raw, normalised, args: { partialIntent }, recognised: false };
 };
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Partial intent detector
-// ─────────────────────────────────────────────────────────────────────────────
+// ── Partial intent detector ───────────────────────────────────────────────────
 
-/**
- * detectPartialIntent()
- * ───────────────────────────────────────────────────────────────────────────
- * Detects if the user typed a command keyword but with incorrect/missing
- * arguments. Used to give targeted correction hints.
- *
- * @param {string} normalised - Lowercased, collapsed message text
- * @returns {string|null}     - The detected partial intent or null
- */
-const detectPartialIntent = (normalised) => {
-  if (/^availability|^available|^avail/.test(normalised)) return 'AVAILABILITY_INCOMPLETE';
-  if (/^book/.test(normalised))                            return 'BOOK_INCOMPLETE';
-  if (/^cancel/.test(normalised))                         return 'CANCEL_INCOMPLETE';
+const detectPartialIntent = (n) => {
+  if (/^\/available/.test(n))    return 'AVAILABILITY_INCOMPLETE';
+  if (/^\/book/.test(n))         return 'BOOK_INCOMPLETE';
+  if (/^\/cancel/.test(n))       return 'CANCEL_INCOMPLETE';
+  if (/^\/status/.test(n))       return 'STATUS_INCOMPLETE';
+  if (/^\/driverlogin/.test(n))  return 'DRIVER_LOGIN_INCOMPLETE';
   return null;
 };
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Human-readable command hints (used in help and error messages)
-// ─────────────────────────────────────────────────────────────────────────────
+// ── Command hints ─────────────────────────────────────────────────────────────
 
-/**
- * getCommandHint()
- * ───────────────────────────────────────────────────────────────────────────
- * Returns a targeted correction hint for partial/malformed commands.
- * Called by the message handler when intent is UNKNOWN.
- *
- * @param {string|null} partialIntent
- * @returns {string} WhatsApp-formatted hint string
- */
 const getCommandHint = (partialIntent) => {
   switch (partialIntent) {
     case 'AVAILABILITY_INCOMPLETE':
       return (
-        '📅 To check availability, include a date:\n\n' +
-        '  *availability today*\n' +
-        '  *availability tomorrow*\n' +
-        '  *availability 10-Jul-2026*'
+        '📅 Check availability:\n\n' +
+        '  /available\n' +
+        '  /available tomorrow\n' +
+        '  /available 10/07/2026\n' +
+        '  /available this week\n' +
+        '  /available next week'
       );
-
     case 'BOOK_INCOMPLETE':
       return (
-        '📋 To book, include a date and time range:\n\n' +
-        '  *book today 8am-11am*\n' +
-        '  *book tomorrow 2pm-5pm*\n' +
-        '  *book 10-Jul-2026 09:00-13:00*'
+        '📋 Book a slot:\n\n' +
+        '  /book today 8am 3       ← 3 hours from 8am\n' +
+        '  /book tomorrow 2pm 2    ← 2 hours from 2pm\n' +
+        '  /book 10/07/2026 9am 4'
       );
-
     case 'CANCEL_INCOMPLETE':
       return (
-        '❌ To cancel, include your booking reference:\n\n' +
-        '  *cancel BK-3f2504e0*\n\n' +
-        'Use *my bookings* to see your booking references.'
+        '❌ Cancel a booking:\n\n' +
+        '  /cancel BK-3f2504e0\n' +
+        '  /cancel all\n\n' +
+        'Use /mybookings to see your references.'
       );
-
+    case 'STATUS_INCOMPLETE':
+      return (
+        'ℹ️ Check booking status:\n\n' +
+        '  /status BK-3f2504e0'
+      );
+    case 'DRIVER_LOGIN_INCOMPLETE':
+      return (
+        '🔑 Driver login:\n\n' +
+        '  /driverlogin 1\n' +
+        '  /driverlogin 2'
+      );
     default:
-      return null; // Caller will show the full help menu
+      return null;
   }
 };
 
-// Use async import to avoid circular dependency issues with config
+// ── Help menu ─────────────────────────────────────────────────────────────────
+
 let _helpMenuCache = null;
 
-/**
- * buildHelpMenu()
- * Builds the help menu string dynamically using config values.
- * Cached after first call.
- *
- * @returns {Promise<string>}
- */
 const buildHelpMenu = async () => {
   if (_helpMenuCache) return _helpMenuCache;
-
   const { default: config } = await import('../config/env.js');
 
   _helpMenuCache =
-    `👋 *Driver Booking Bot*\n\n` +
-    `Here's what I can help you with:\n\n` +
-    `📅 *Check Availability*\n` +
-    `  availability today\n` +
-    `  availability tomorrow\n` +
-    `  availability 10-Jul-2026\n\n` +
-    `📋 *Book a Slot*\n` +
-    `  book today 8am-11am\n` +
-    `  book tomorrow 2pm-5pm\n` +
-    `  book 10-Jul-2026 09:00-13:00\n\n` +
-    `❌ *Cancel a Booking*\n` +
-    `  cancel BK-3f2504e0\n\n` +
-    `📂 *View Your Bookings*\n` +
-    `  my bookings\n\n` +
-    `ℹ️  *Help*\n` +
-    `  help\n\n` +
-    `_Working hours: ${config.driver.workStart} – ${config.driver.workEnd}_\n` +
-    `_Minimum booking: ${config.driver.minSlotMinutes} minutes_`;
+    `👋 Driver Booking Bot\n\n` +
+    `📅 CHECK AVAILABILITY\n` +
+    `  /available\n` +
+    `  /available tomorrow\n` +
+    `  /available 10/07/2026\n` +
+    `  /available this week\n` +
+    `  /available next week\n` +
+    `  /today  (quick check for today)\n\n` +
+    `📋 BOOK A SLOT\n` +
+    `  /book today 8am 3         ← 3 hours from 8am\n` +
+    `  /book tomorrow 2pm 2      ← 2 hours from 2pm\n` +
+    `  /book 10/07/2026 9am 4    ← 4 hours from 9am\n\n` +
+    `❌ CANCEL\n` +
+    `  /cancel BK-3f2504e0\n` +
+    `  /cancel all\n\n` +
+    `📂 MY BOOKINGS\n` +
+    `  /mybookings\n\n` +
+    `⏭️ UPCOMING\n` +
+    `  /upcoming  (your next booking)\n\n` +
+    `ℹ️ STATUS\n` +
+    `  /status BK-3f2504e0\n\n` +
+    `📱 YOUR PHONE NUMBER\n` +
+    `  /phnum +91 9876543210\n\n` +
+    `🔑 DRIVER COMMANDS\n` +
+    `  /driverlogin 1 or /driverlogin 2\n` +
+    `  /myslots\n` +
+    `  /driverlogout\n\n` +
+    `❓ HELP\n` +
+    `  /help\n\n` +
+    `Working hours: ${config.driver.workStart} – ${config.driver.workEnd}\n` +
+    `Min booking: ${config.driver.minSlotMinutes} minutes`;
 
   return _helpMenuCache;
 };
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Exports
-// ─────────────────────────────────────────────────────────────────────────────
 
 export {
   parseMessage,

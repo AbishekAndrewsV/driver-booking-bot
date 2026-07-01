@@ -1,6 +1,7 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { getAllBookings } from '../api.js';
 import { ChevronLeft, ChevronRight, Loader } from 'lucide-react';
+import PageHeader from '../components/PageHeader.jsx';
 import dayjs from 'dayjs';
 import isoWeek from 'dayjs/plugin/isoWeek.js';
 import utc from 'dayjs/plugin/utc.js';
@@ -10,10 +11,18 @@ dayjs.extend(isoWeek);
 dayjs.extend(utc);
 dayjs.extend(timezone);
 
-const TZ = 'Asia/Kolkata';
+const TZ          = 'Asia/Kolkata';
+const START_HOUR  = 6;          // 6 AM
+const END_HOUR    = 23;         // 11 PM
+const HOUR_PX     = 64;         // pixels per hour
+const TOTAL_PX    = (END_HOUR - START_HOUR) * HOUR_PX;
+const GUTTER_W    = 52;         // px width of the time label column
 
-// ── Colour pool — one per booking ref (stable) ────────────────────────────────
-const PILL_COLORS = [
+const HOURS = Array.from({ length: END_HOUR - START_HOUR + 1 }, (_, i) => START_HOUR + i);
+// [6, 7, 8 … 23]  — each is a horizontal line
+
+// ── Colour pool ───────────────────────────────────────────────────────────────
+const COLORS = [
   { bg: '#1e3a5f', border: '#3b82f6', text: '#bfdbfe' },
   { bg: '#2d1b69', border: '#8b5cf6', text: '#ddd6fe' },
   { bg: '#0f3d2e', border: '#10b981', text: '#a7f3d0' },
@@ -21,33 +30,69 @@ const PILL_COLORS = [
   { bg: '#2d2a0f', border: '#eab308', text: '#fef08a' },
   { bg: '#1a2e40', border: '#06b6d4', text: '#a5f3fc' },
 ];
-
 const colorFor = (ref) => {
   let h = 0;
   for (let i = 0; i < ref.length; i++) h = (h * 31 + ref.charCodeAt(i)) & 0xffff;
-  return PILL_COLORS[h % PILL_COLORS.length];
+  return COLORS[h % COLORS.length];
 };
 
-// ── Format helpers ────────────────────────────────────────────────────────────
-const fmt12 = (iso) => dayjs(iso).tz(TZ).format('h:mm A');
+// ── Helpers ───────────────────────────────────────────────────────────────────
+const fmt12   = (iso) => dayjs(iso).tz(TZ).format('h:mm A');
+const hourFmt = (h)   => dayjs().hour(h).minute(0).format('h A'); // "6 AM", "12 PM"
 
-// ── BookingPill ───────────────────────────────────────────────────────────────
-function BookingPill({ booking, onClick }) {
+// Return top offset (px) and height (px) for a booking block
+const blockGeometry = (startISO, endISO) => {
+  const s       = dayjs(startISO).tz(TZ);
+  const e       = dayjs(endISO).tz(TZ);
+  const startM  = s.hour() * 60 + s.minute();
+  const endM    = e.hour() * 60 + e.minute();
+  const topPx   = ((startM - START_HOUR * 60) / 60) * HOUR_PX;
+  const heightPx = Math.max(((endM - startM) / 60) * HOUR_PX, 24); // min 24px
+  return { topPx, heightPx };
+};
+
+// ── BookingBlock ──────────────────────────────────────────────────────────────
+function BookingBlock({ booking, onClick }) {
   const c = colorFor(booking.bookingRef);
+  const { topPx, heightPx } = blockGeometry(booking.startISO, booking.endISO);
+  const isShort = heightPx < 48;
+
   return (
     <div
       onClick={() => onClick(booking)}
       style={{
+        position:        'absolute',
+        top:             `${topPx}px`,
+        height:          `${heightPx}px`,
+        left:            '3px',
+        right:           '3px',
         backgroundColor: c.bg,
-        borderLeft: `3px solid ${c.border}`,
-        color: c.text,
+        borderLeft:      `3px solid ${c.border}`,
+        color:           c.text,
+        zIndex:          10,
       }}
-      className="rounded-md px-2 py-1 mb-1 cursor-pointer text-xs leading-tight hover:brightness-125 transition-all select-none"
+      className="rounded-md px-2 py-1 cursor-pointer hover:brightness-125 transition-all select-none overflow-hidden"
     >
-      <div className="font-semibold truncate">{booking.customerName?.split(' ')[0] ?? 'Customer'}</div>
-      <div style={{ color: c.border }} className="truncate">
-        {fmt12(booking.startISO)} – {fmt12(booking.endISO)}
-      </div>
+      {isShort ? (
+        // Very short block — single compact line
+        <p className="text-[10px] font-semibold leading-none truncate" style={{ color: c.border }}>
+          {booking.customerName?.split(' ')[0]} · {fmt12(booking.startISO)}
+        </p>
+      ) : (
+        <>
+          <p className="text-xs font-semibold leading-tight truncate">
+            {booking.customerName?.split(' ')[0] ?? 'Customer'}
+          </p>
+          <p className="text-[10px] leading-tight truncate mt-0.5" style={{ color: c.border }}>
+            {fmt12(booking.startISO)} – {fmt12(booking.endISO)}
+          </p>
+          {heightPx >= 72 && (
+            <p className="text-[10px] leading-tight truncate mt-1 opacity-60 font-mono">
+              {booking.bookingRef}
+            </p>
+          )}
+        </>
+      )}
     </div>
   );
 }
@@ -57,10 +102,7 @@ function BookingModal({ booking, onClose }) {
   if (!booking) return null;
   const c = colorFor(booking.bookingRef);
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
-      onClick={onClose}
-    >
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onClick={onClose}>
       <div
         className="bg-[#111318] border border-gray-800 rounded-2xl w-full max-w-sm p-6"
         onClick={e => e.stopPropagation()}
@@ -68,10 +110,7 @@ function BookingModal({ booking, onClose }) {
         <div className="flex items-start justify-between mb-4">
           <div>
             <p className="text-xs text-gray-500 uppercase tracking-widest mb-1">Booking</p>
-            <p
-              className="font-mono text-lg font-bold"
-              style={{ color: c.border }}
-            >
+            <p className="font-mono text-lg font-bold" style={{ color: c.border }}>
               {booking.bookingRef}
             </p>
           </div>
@@ -82,13 +121,19 @@ function BookingModal({ booking, onClose }) {
             confirmed
           </span>
         </div>
-
         <dl className="space-y-3 text-sm">
-          <Row label="Slot"     value={booking.displaySlot} />
-          <Row label="Customer" value={booking.customerName} />
-          <Row label="Phone"    value={booking.customerPhone} mono />
+          {[
+            { label: 'Slot',     value: booking.displaySlot },
+            { label: 'Customer', value: booking.customerName },
+            { label: 'Email',    value: booking.customerEmail, mono: true },
+            { label: 'Phone',    value: booking.customerPhone, mono: true },
+          ].filter(r => r.value).map(({ label, value, mono }) => (
+            <div key={label} className="flex gap-3">
+              <dt className="text-gray-500 w-20 shrink-0">{label}</dt>
+              <dd className={`text-gray-200 ${mono ? 'font-mono' : ''}`}>{value}</dd>
+            </div>
+          ))}
         </dl>
-
         <button
           onClick={onClose}
           className="mt-6 w-full bg-gray-800 hover:bg-gray-700 text-white text-sm py-2.5 rounded-xl transition-colors"
@@ -100,27 +145,15 @@ function BookingModal({ booking, onClose }) {
   );
 }
 
-function Row({ label, value, mono }) {
-  return (
-    <div className="flex gap-3">
-      <dt className="text-gray-500 w-20 shrink-0">{label}</dt>
-      <dd className={`text-gray-200 ${mono ? 'font-mono' : ''}`}>{value}</dd>
-    </div>
-  );
-}
-
 // ── Main CalendarView ─────────────────────────────────────────────────────────
 export default function CalendarView() {
-  const [weekStart, setWeekStart] = useState(() =>
-    dayjs().tz(TZ).startOf('isoWeek')   // Mon
-  );
-  const [bookings, setBookings]   = useState([]);
-  const [loading,  setLoading]    = useState(true);
-  const [error,    setError]      = useState('');
-  const [selected, setSelected]   = useState(null);
+  const [weekStart, setWeekStart] = useState(() => dayjs().tz(TZ).startOf('isoWeek'));
+  const [bookings,  setBookings]  = useState([]);
+  const [loading,   setLoading]   = useState(true);
+  const [error,     setError]     = useState('');
+  const [selected,  setSelected]  = useState(null);
+  const scrollRef = useRef(null);
 
-  // Sun–Sat display (7 days from Mon-1 = Sun, or keep Mon–Sun)
-  // Using Mon–Sun to match ISO week
   const days = Array.from({ length: 7 }, (_, i) => weekStart.add(i, 'day'));
 
   const load = useCallback(async () => {
@@ -140,66 +173,60 @@ export default function CalendarView() {
 
   useEffect(() => { load(); }, [load]);
 
+  // Scroll to 7 AM on load
+  useEffect(() => {
+    if (scrollRef.current) {
+      scrollRef.current.scrollTop = (7 - START_HOUR) * HOUR_PX;
+    }
+  }, []);
+
   const bookingsForDay = (day) =>
     bookings.filter(b => dayjs(b.startISO).tz(TZ).isSame(day, 'day'));
 
-  const isToday = (day) => day.isSame(dayjs().tz(TZ), 'day');
+  const isToday   = (day) => day.isSame(dayjs().tz(TZ), 'day');
+  const prevWeek  = () => setWeekStart(w => w.subtract(1, 'week'));
+  const nextWeek  = () => setWeekStart(w => w.add(1, 'week'));
+  const goToday   = () => setWeekStart(dayjs().tz(TZ).startOf('isoWeek'));
 
-  const prevWeek = () => setWeekStart(w => w.subtract(1, 'week'));
-  const nextWeek = () => setWeekStart(w => w.add(1, 'week'));
-  const goToday  = () => setWeekStart(dayjs().tz(TZ).startOf('isoWeek'));
+  // Current-time indicator
+  const nowTz       = dayjs().tz(TZ);
+  const nowMinutes  = nowTz.hour() * 60 + nowTz.minute();
+  const nowTopPx    = ((nowMinutes - START_HOUR * 60) / 60) * HOUR_PX;
+  const showNowLine = nowTz.hour() >= START_HOUR && nowTz.hour() < END_HOUR;
 
-  const weekLabel = `${weekStart.format('D MMM')} – ${weekStart.add(6, 'day').format('D MMM YYYY')}`;
+  const weekLabel  = `${weekStart.format('D MMM')} – ${weekStart.add(6, 'day').format('D MMM YYYY')}`;
   const monthLabel = weekStart.format('MMMM YYYY').toUpperCase();
-  const totalThisWeek = bookings.length;
+  const total      = bookings.length;
 
   return (
     <div className="flex flex-col h-full min-h-0">
 
-      {/* ── Top bar ── */}
-      <div className="flex items-end justify-between mb-6">
-        <div>
-          {/* Big title like the screenshot */}
-          <h1
-            className="text-5xl font-black tracking-tight text-white uppercase leading-none"
-            style={{ fontStretch: 'expanded', letterSpacing: '-0.02em' }}
-          >
-            Weekly Planner
-          </h1>
-          <div className="flex items-center gap-4 mt-2">
-            <span className="text-xs font-semibold text-gray-500 uppercase tracking-widest">
-              {monthLabel}
-            </span>
+      {/* ── Header ── */}
+      <PageHeader
+        title="Weekly Planner"
+        subtitle={
+          <span className="flex items-center gap-4">
+            <span className="text-xs font-semibold text-gray-500 uppercase tracking-widest">{monthLabel}</span>
             <span className="text-xs text-gray-600">{weekLabel}</span>
-            {totalThisWeek > 0 && (
-              <span className="text-xs text-brand-400">
-                {totalThisWeek} booking{totalThisWeek !== 1 ? 's' : ''}
-              </span>
-            )}
-          </div>
-        </div>
+            {total > 0 && <span className="text-xs text-brand-400">{total} booking{total !== 1 ? 's' : ''}</span>}
+          </span>
+        }
+      />
 
-        {/* Nav controls */}
-        <div className="flex items-center gap-2">
-          <button
-            onClick={goToday}
-            className="text-xs px-3 py-1.5 rounded-lg bg-gray-800 hover:bg-gray-700 text-gray-300 transition-colors"
-          >
-            Today
-          </button>
-          <button
-            onClick={prevWeek}
-            className="p-2 rounded-lg bg-gray-800 hover:bg-gray-700 text-gray-300 transition-colors"
-          >
-            <ChevronLeft size={16} />
-          </button>
-          <button
-            onClick={nextWeek}
-            className="p-2 rounded-lg bg-gray-800 hover:bg-gray-700 text-gray-300 transition-colors"
-          >
-            <ChevronRight size={16} />
-          </button>
-        </div>
+      {/* ── Nav ── */}
+      <div className="flex items-center justify-end gap-2 mb-4">
+        <button onClick={goToday}
+          className="text-xs px-3 py-1.5 rounded-lg bg-gray-800 hover:bg-gray-700 text-gray-300 transition-colors">
+          Today
+        </button>
+        <button onClick={prevWeek}
+          className="p-2 rounded-lg bg-gray-800 hover:bg-gray-700 text-gray-300 transition-colors">
+          <ChevronLeft size={16} />
+        </button>
+        <button onClick={nextWeek}
+          className="p-2 rounded-lg bg-gray-800 hover:bg-gray-700 text-gray-300 transition-colors">
+          <ChevronRight size={16} />
+        </button>
       </div>
 
       {error && (
@@ -208,68 +235,129 @@ export default function CalendarView() {
         </div>
       )}
 
-      {/* ── Calendar grid ── */}
-      <div className="flex-1 min-h-0 border border-gray-800 rounded-xl overflow-hidden bg-gray-950">
+      {/* ── Calendar ── */}
+      <div className="flex-1 min-h-0 border border-gray-800 rounded-xl overflow-hidden bg-gray-950 flex flex-col">
 
-        {/* Day headers */}
-        <div className="grid grid-cols-7 border-b border-gray-800">
+        {/* Day headers — fixed */}
+        <div className="flex border-b border-gray-800 shrink-0" style={{ paddingLeft: `${GUTTER_W}px` }}>
           {days.map((day, i) => (
             <div
               key={i}
-              className={`py-3 px-2 text-center border-r border-gray-800 last:border-r-0 ${
-                isToday(day) ? 'bg-brand-950/40' : ''
-              }`}
+              className={`flex-1 py-3 px-2 text-center border-r border-gray-800 last:border-r-0 ${isToday(day) ? 'bg-brand-950/40' : ''}`}
             >
-              <p className="text-[10px] font-semibold uppercase tracking-widest text-gray-500">
-                {day.format('ddd')}
-              </p>
-              <p
-                className={`text-2xl font-black leading-tight mt-0.5 ${
-                  isToday(day) ? 'text-brand-400' : 'text-white'
-                }`}
-              >
+              <p className="text-[10px] font-semibold uppercase tracking-widest text-gray-500">{day.format('ddd')}</p>
+              <p className={`text-xl font-black leading-tight mt-0.5 ${isToday(day) ? 'text-brand-400' : 'text-white'}`}>
                 {day.format('D')}
               </p>
             </div>
           ))}
         </div>
 
-        {/* Booking cells */}
-        <div className="grid grid-cols-7 h-full" style={{ minHeight: '420px' }}>
-          {days.map((day, i) => {
-            const dayBookings = bookingsForDay(day);
-            return (
-              <div
-                key={i}
-                className={`border-r border-gray-800 last:border-r-0 p-2 overflow-y-auto ${
-                  isToday(day) ? 'bg-brand-950/20' : ''
-                }`}
-                style={{ minHeight: '420px', maxHeight: 'calc(100vh - 320px)' }}
-              >
-                {loading ? (
-                  <div className="flex justify-center pt-4">
-                    <Loader size={14} className="animate-spin text-gray-700" />
+        {/* Scrollable time grid */}
+        <div ref={scrollRef} className="flex-1 overflow-y-auto">
+          <div className="flex" style={{ height: `${TOTAL_PX}px`, position: 'relative' }}>
+
+            {/* ── Time gutter ── */}
+            <div
+              className="shrink-0 border-r border-gray-800 relative"
+              style={{ width: `${GUTTER_W}px` }}
+            >
+              {HOURS.map(h => (
+                <div
+                  key={h}
+                  style={{ position: 'absolute', top: `${(h - START_HOUR) * HOUR_PX - 8}px`, left: 0, width: '100%' }}
+                  className="pr-2 flex justify-end"
+                >
+                  <span className="text-[10px] text-gray-600 leading-none select-none">
+                    {hourFmt(h)}
+                  </span>
+                </div>
+              ))}
+            </div>
+
+            {/* ── Day columns ── */}
+            <div className="flex flex-1">
+              {days.map((day, i) => {
+                const dayBookings = bookingsForDay(day);
+                return (
+                  <div
+                    key={i}
+                    className={`flex-1 border-r border-gray-800 last:border-r-0 relative ${isToday(day) ? 'bg-brand-950/10' : ''}`}
+                  >
+                    {/* Horizontal hour lines */}
+                    {HOURS.map(h => (
+                      <div
+                        key={h}
+                        style={{
+                          position: 'absolute',
+                          top:      `${(h - START_HOUR) * HOUR_PX}px`,
+                          left:     0,
+                          right:    0,
+                          borderTop: h === START_HOUR ? 'none' : '1px solid #1f2937',
+                          // half-hour dashed line
+                        }}
+                      />
+                    ))}
+
+                    {/* Half-hour dashed lines */}
+                    {HOURS.slice(0, -1).map(h => (
+                      <div
+                        key={`half-${h}`}
+                        style={{
+                          position:    'absolute',
+                          top:         `${(h - START_HOUR) * HOUR_PX + HOUR_PX / 2}px`,
+                          left:        0,
+                          right:       0,
+                          borderTop:   '1px dashed #111827',
+                        }}
+                      />
+                    ))}
+
+                    {/* Current-time red line (today only) */}
+                    {isToday(day) && showNowLine && (
+                      <div
+                        style={{
+                          position:   'absolute',
+                          top:        `${nowTopPx}px`,
+                          left:       0,
+                          right:      0,
+                          borderTop:  '2px solid #ef4444',
+                          zIndex:     20,
+                        }}
+                      >
+                        <div
+                          style={{
+                            position:        'absolute',
+                            top:             '-4px',
+                            left:            '-1px',
+                            width:           '8px',
+                            height:          '8px',
+                            borderRadius:    '50%',
+                            backgroundColor: '#ef4444',
+                          }}
+                        />
+                      </div>
+                    )}
+
+                    {/* Loading spinner */}
+                    {loading && (
+                      <div className="absolute inset-0 flex items-center justify-center">
+                        <Loader size={14} className="animate-spin text-gray-700" />
+                      </div>
+                    )}
+
+                    {/* Booking blocks */}
+                    {!loading && dayBookings.map(b => (
+                      <BookingBlock key={b.bookingRef} booking={b} onClick={setSelected} />
+                    ))}
                   </div>
-                ) : dayBookings.length === 0 ? (
-                  <div className="h-full flex items-start justify-center pt-6">
-                    <span className="text-[10px] text-gray-800 select-none">—</span>
-                  </div>
-                ) : (
-                  dayBookings.map(b => (
-                    <BookingPill
-                      key={b.bookingRef}
-                      booking={b}
-                      onClick={setSelected}
-                    />
-                  ))
-                )}
-              </div>
-            );
-          })}
+                );
+              })}
+            </div>
+          </div>
         </div>
       </div>
 
-      {/* Detail modal */}
       <BookingModal booking={selected} onClose={() => setSelected(null)} />
     </div>
   );

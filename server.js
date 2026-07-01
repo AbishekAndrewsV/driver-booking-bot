@@ -1,8 +1,5 @@
 /**
  * server.js
- * ─────────────────────────────────────────────────────────────────────────────
- * Application entry point.
- * ─────────────────────────────────────────────────────────────────────────────
  */
 
 import 'dotenv/config';
@@ -15,9 +12,10 @@ import dbConfig from './config/db.js';
 import chatRoutes    from './routes/chat.routes.js';
 import bookingRoutes from './routes/booking.routes.js';
 import healthRoutes  from './routes/health.routes.js';
+import logsRoutes    from './routes/logs.routes.js';
 
 // ── Middleware ────────────────────────────────────────────────────────────────
-import { errorHandler }   from './middleware/errorHandler.js';
+import { errorHandler }    from './middleware/errorHandler.js';
 import { notFoundHandler } from './middleware/notFoundHandler.js';
 
 // ── Logger ────────────────────────────────────────────────────────────────────
@@ -67,6 +65,17 @@ app.use(morgan(process.env.NODE_ENV === 'production' ? 'combined' : 'dev'));
 app.use(express.json({ limit: '1mb' }));
 app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 
+// ── DEBUG: log every incoming request body ────────────────────────────────────
+app.use((req, _res, next) => {
+  if (req.path === '/api/v1/chat') {
+    console.log('=== GOOGLE CHAT RAW REQUEST ===');
+    console.log('Headers:', JSON.stringify(req.headers, null, 2));
+    console.log('Body:', JSON.stringify(req.body, null, 2));
+    console.log('================================');
+  }
+  next();
+});
+
 app.use((_req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
@@ -80,6 +89,7 @@ app.use((_req, res, next) => {
 app.use('/health',          healthRoutes);
 app.use('/api/v1/chat',     chatRoutes);
 app.use('/api/v1/bookings', bookingRoutes);
+app.use('/api/v1/logs',     logsRoutes);
 
 app.use(notFoundHandler);
 app.use(errorHandler);
@@ -88,9 +98,9 @@ app.use(errorHandler);
 // 6. Start HTTP server
 // ─────────────────────────────────────────────────────────────────────────────
 const server = app.listen(PORT, () => {
-  logger.info(`Driver Booking Bot listening on port ${PORT}`,           { source: 'server' });
-  logger.info(`Environment  : ${process.env.NODE_ENV || 'development'}`,{ source: 'server' });
-  logger.info(`Calendar ID  : ${process.env.GOOGLE_CALENDAR_ID}`,      { source: 'server' });
+  logger.info(`Driver Booking Bot listening on port ${PORT}`,            { source: 'server' });
+  logger.info(`Environment  : ${process.env.NODE_ENV || 'development'}`, { source: 'server' });
+  logger.info(`Calendar ID  : ${process.env.GOOGLE_CALENDAR_ID}`,       { source: 'server' });
   logger.info(`Chat Project : ${process.env.GOOGLE_CHAT_PROJECT_NUMBER}`,{ source: 'server' });
 });
 

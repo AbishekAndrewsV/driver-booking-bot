@@ -143,15 +143,17 @@ const parseDate = (input) => {
 
   // ── 2. Try explicit format list first (faster & more predictable) ─────────
   for (const fmt of EXPLICIT_DATE_FORMATS) {
-    const parsed = dayjs.tz(input.trim(), fmt, TZ);
-    if (parsed.isValid()) {
-      const date = parsed.startOf('day');
-      return {
-        date,
-        dateStr: date.format('D-MMM-YYYY'),
-        isValid: true,
-      };
-    }
+    try {
+      const parsed = dayjs.tz(input.trim(), fmt, TZ);
+      if (parsed.isValid()) {
+        const date = parsed.startOf('day');
+        return {
+          date,
+          dateStr: date.format('D-MMM-YYYY'),
+          isValid: true,
+        };
+      }
+    } catch (_) { /* try next format */ }
   }
 
   // ── 3. Fall back to chrono-node for natural language ──────────────────────
@@ -245,8 +247,17 @@ const parseTimeRange = (input) => {
     return {
       isValid: false,
       error:
-        `Bookings must be at least *${config.driver.minSlotMinutes} minutes* long.\n` +
+        `Bookings must be at least *${config.driver.minSlotMinutes / 60} hour* long.\n` +
         `Your slot is only ${durationMinutes} minutes.`,
+    };
+  }
+
+  if (durationMinutes > config.driver.maxSlotMinutes) {
+    return {
+      isValid: false,
+      error:
+        `Bookings can be a maximum of *${config.driver.maxSlotMinutes / 60} hours*.\n` +
+        `Your slot is ${durationMinutes} minutes (${(durationMinutes / 60).toFixed(1)}h).`,
     };
   }
 
@@ -272,27 +283,18 @@ const parseTimeRange = (input) => {
 const buildDateTimeRange = (date, timeRange) => {
   const { startHour, startMin, endHour, endMin } = timeRange;
 
-  // Build full datetime objects in the driver timezone
-  const startDt = date
-    .clone()
-    .hour(startHour)
-    .minute(startMin)
-    .second(0)
-    .millisecond(0);
-
-  const endDt = date
-    .clone()
-    .hour(endHour)
-    .minute(endMin)
-    .second(0)
-    .millisecond(0);
+  // Build full datetime objects using dayjs.tz() to guarantee timezone context
+  // (date.clone().hour() can silently drop the tz offset)
+  const dateStr = date.format('YYYY-MM-DD');
+  const startDt = dayjs.tz(`${dateStr} ${String(startHour).padStart(2,'0')}:${String(startMin).padStart(2,'0')}`, 'YYYY-MM-DD HH:mm', TZ);
+  const endDt   = dayjs.tz(`${dateStr} ${String(endHour).padStart(2,'0')}:${String(endMin).padStart(2,'0')}`, 'YYYY-MM-DD HH:mm', TZ);
 
   // ── Validate: not in the past ─────────────────────────────────────────────
   const now = dayjs().tz(TZ);
   if (startDt.isSameOrBefore(now)) {
     return {
       isValid: false,
-      error: `That time slot is in the past. Please choose a future date and time.`,
+      error: `⚠️ That time slot is in the past. Please choose a future date and time.`,
     };
   }
 
@@ -369,12 +371,75 @@ const formatDate = (input) => {
 const nowInTz = () => dayjs().tz(TZ);
 
 // ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * parseStartAndDuration()
+ * ───────────────────────────────────────────────────────────────────────────
+ * Parses a start-time string and a number-of-hours integer into the same
+ * { startHour, startMin, endHour, endMin } shape returned by parseTimeRange().
+ *
+ * Used by the new /book <date> <start> <numHours> command format.
+ *
+ * Supported start-time inputs:
+ *   "8am"    → startHour: 8,  startMin: 0
+ *   "2pm"    → startHour: 14, startMin: 0
+ *   "08:00"  → startHour: 8,  startMin: 0
+ *   "14:30"  → startHour: 14, startMin: 30
+ *
+ * @param {string} startTimeStr - e.g. "8am", "14:00", "2pm"
+ * @param {number} numHours     - Number of hours (1–14)
+ * @returns {{ startHour: number, startMin: number, endHour: number, endMin: number, isValid: boolean, error?: string }}
+ */
+const parseStartAndDuration = (startTimeStr, numHours) => {
+  if (!startTimeStr || typeof startTimeStr !== 'string') {
+    return { isValid: false, error: 'No start time provided.' };
+  }
+
+  const match = startTimeStr.trim().match(/^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/i);
+  if (!match) {
+    return {
+      isValid: false,
+      error:
+        `I couldn't understand the start time *"${startTimeStr}"*.\n` +
+        'Please use a format like: *8am*, *2pm*, *08:00*, *14:30*',
+    };
+  }
+
+  const [, h, m, period] = match;
+  const startHour = to24Hour(parseInt(h, 10), period);
+  const startMin  = m ? parseInt(m, 10) : 0;
+  const hours     = typeof numHours === 'number' ? numHours : parseInt(numHours, 10);
+
+  if (isNaN(hours) || hours < 1 || hours > 14) {
+    return { isValid: false, error: 'Number of hours must be between *1* and *14*.' };
+  }
+
+  if (startHour > 23 || startMin > 59) {
+    return { isValid: false, error: 'Start time is out of range.' };
+  }
+
+  const endTotalMins = startHour * 60 + startMin + hours * 60;
+  const endHour      = Math.floor(endTotalMins / 60);
+  const endMin       = endTotalMins % 60;
+
+  if (endHour > 23) {
+    return {
+      isValid: false,
+      error: 'That booking would extend past midnight. Please choose an earlier start time.',
+    };
+  }
+
+  return { startHour, startMin, endHour, endMin, isValid: true };
+};
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Exports
 // ─────────────────────────────────────────────────────────────────────────────
 
 export {
   parseDate,
   parseTimeRange,
+  parseStartAndDuration,
   buildDateTimeRange,
   formatSlot,
   formatDate,

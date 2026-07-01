@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { checkAvailability } from '../api.js';
 import { CalendarCheck, Clock, Loader } from 'lucide-react';
 import dayjs from 'dayjs';
+import PageHeader from '../components/PageHeader.jsx';
 
 export default function Availability() {
   const [date,    setDate]    = useState(dayjs().format('YYYY-MM-DD'));
@@ -25,8 +26,7 @@ export default function Availability() {
 
   return (
     <div className="max-w-2xl">
-      <h1 className="text-xl font-bold text-white mb-1">Availability</h1>
-      <p className="text-sm text-gray-500 mb-6">Check the driver's free slots for any date.</p>
+      <PageHeader title="Availability" subtitle="Check the driver's free slots for any date." />
 
       {/* Date picker */}
       <div className="bg-gray-900 border border-gray-800 rounded-xl p-5 mb-5">

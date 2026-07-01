@@ -15,11 +15,13 @@ import {
 
 const router = Router();
 
-router.post('/availability', checkAvailability);
-router.get('/all',           listAllBookings);   // ← must be before /:ref
-router.get('/',              listBookings);
-router.post('/',             createBookingAdmin);
-router.get('/:ref',          getBooking);
-router.delete('/:ref',       deleteBooking);
+const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+
+router.post('/availability', wrap(checkAvailability));
+router.get('/all',           wrap(listAllBookings));
+router.get('/',              wrap(listBookings));
+router.post('/',             wrap(createBookingAdmin));
+router.get('/:ref',          wrap(getBooking));
+router.delete('/:ref',       wrap(deleteBooking));
 
 export default router;

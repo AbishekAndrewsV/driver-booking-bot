@@ -1,25 +1,26 @@
 import React, { useEffect, useState } from 'react';
 import { getHealth } from '../api.js';
 import { RefreshCw, Loader } from 'lucide-react';
+import PageHeader from '../components/PageHeader.jsx';
 
 const StatusDot = ({ ok }) => (
   <span className={`inline-block w-2 h-2 rounded-full ${ok ? 'bg-brand-500' : 'bg-red-500'}`} />
 );
 
 const Section = ({ title, children }) => (
-  <div className="bg-gray-900 border border-gray-800 rounded-xl p-5 mb-4">
-    <h2 className="text-sm font-semibold text-gray-300 mb-4">{title}</h2>
+  <div className="bg-gray-900 border border-gray-800 rounded-xl p-5">
+    <h2 className="text-xs font-bold text-gray-400 uppercase tracking-widest mb-4">{title}</h2>
     <div className="space-y-3 text-sm">{children}</div>
   </div>
 );
 
 const Row = ({ label, value, ok }) => (
-  <div className="flex items-center justify-between border-b border-gray-800 pb-2 last:border-0 last:pb-0">
-    <div className="flex items-center gap-2 text-gray-400">
+  <div className="flex items-start justify-between gap-4 border-b border-gray-800 pb-2 last:border-0 last:pb-0">
+    <div className="flex items-center gap-2 text-gray-400 shrink-0">
       {ok !== undefined && <StatusDot ok={ok} />}
       {label}
     </div>
-    <span className="text-gray-200 font-mono text-xs">{String(value ?? '—')}</span>
+    <span className="text-gray-200 font-mono text-xs text-right break-all">{String(value ?? '—')}</span>
   </div>
 );
 
@@ -45,18 +46,17 @@ export default function Health() {
 
   return (
     <div className="max-w-2xl">
-      <div className="flex items-center justify-between mb-1">
-        <h1 className="text-xl font-bold text-white">Health</h1>
-        <button
-          onClick={load}
-          disabled={loading}
-          className="flex items-center gap-1.5 text-sm text-gray-400 hover:text-white transition-colors disabled:opacity-50"
-        >
-          {loading ? <Loader size={14} className="animate-spin" /> : <RefreshCw size={14} />}
-          Refresh
-        </button>
-      </div>
-      <p className="text-sm text-gray-500 mb-6">Live server and service status.</p>
+      <PageHeader
+        title="Health"
+        subtitle="Live server and service status."
+        actions={
+          <button onClick={load} disabled={loading}
+            className="flex items-center gap-1.5 text-sm text-gray-400 hover:text-white transition-colors disabled:opacity-50">
+            {loading ? <Loader size={14} className="animate-spin" /> : <RefreshCw size={14} />}
+            Refresh
+          </button>
+        }
+      />
 
       {error && (
         <div className="bg-red-950 border border-red-800 text-red-400 text-sm rounded-lg px-4 py-3 mb-4">
@@ -65,7 +65,7 @@ export default function Health() {
       )}
 
       {data && (
-        <>
+        <div className="grid grid-cols-2 gap-4">
           <Section title="Server">
             <Row label="Status"      value={data.status.toUpperCase()} ok={data.status === 'ok'} />
             <Row label="Environment" value={data.environment} />
@@ -94,7 +94,7 @@ export default function Health() {
             <Row label="Working Hours" value={data.services.driver.workingHours} />
             <Row label="Min Slot"      value={`${data.services.driver.minSlotMinutes} min`} />
           </Section>
-        </>
+        </div>
       )}
     </div>
   );

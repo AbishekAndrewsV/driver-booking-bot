@@ -1,0 +1,118 @@
+BOOKBOT - GOOGLE CHAT BOT — SLASH COMMANDS REGISTRATION
+═══════════════════════════════════════════════
+
+CMD 1
+─────
+Command ID   : 1
+Command      : /available
+Description  : Check availability — /available · /available today · /available tomorrow · /available DD/MM/YYYY · /available this week · /available next week · /available next month · /available <month> · /available <month> <year>
+Type         : Text response
+Dialog       : No
+
+CMD 2
+─────
+Command ID   : 2
+Command      : /book
+Description  : Book a ride — /book DD/MM/YYYY 8am 3 (3 hours from 8am). Auto-assigns first available driver.
+Type         : Text response
+Dialog       : No
+
+CMD 3
+─────
+Command ID   : 3
+Command      : /cancel
+Description  : Cancel booking — /cancel BK-xxxxxxxx or /cancel all
+Type         : Text response
+Dialog       : No
+
+CMD 4
+─────
+Command ID   : 4
+Command      : /mybookings
+Description  : View all your upcoming bookings
+Type         : Text response
+Dialog       : No
+
+CMD 5
+─────
+Command ID   : 5
+Command      : /status
+Description  : Check booking status — /status BK-xxxxxxxx
+Type         : Text response
+Dialog       : No
+
+CMD 6
+─────
+Command ID   : 6
+Command      : /help
+Description  : Show all available commands
+Type         : Text response
+Dialog       : No
+
+CMD 7
+─────
+Command ID   : 7
+Command      : /today
+Description  : Quick check — show today's driver availability instantly
+Type         : Text response
+Dialog       : No
+
+CMD 8
+─────
+Command ID   : 8
+Command      : /upcoming
+Description  : Show your next upcoming booking
+Type         : Text response
+Dialog       : No
+
+CMD 9
+─────
+Command ID   : 9
+Command      : /phnum
+Description  : Register your phone number — /phnum +91 9876543210. Attached to all future bookings.
+Type         : Text response
+Dialog       : No
+
+CMD 10
+──────
+Command ID   : 10
+Command      : /driverlogin
+Description  : Driver login — /driverlogin 1 or /driverlogin 2
+Type         : Text response
+Dialog       : No
+
+CMD 11
+──────
+Command ID   : 11
+Command      : /driverlogout
+Description  : Driver logout — clears your driver session
+Type         : Text response
+Dialog       : No
+
+CMD 12
+──────
+Command ID   : 12
+Command      : /myslots
+Description  : Driver command — view your own bookings for today and tomorrow (must be logged in via /driverlogin)
+Type         : Text response
+Dialog       : No
+
+═══════════════════════════════════════════════
+COMMAND FORMAT CHANGES (vs original)
+───────────────────────────────────────────────
+/book  OLD: /book DD/MM/YYYY 8am-11am
+       NEW: /book DD/MM/YYYY 8am 3   ← start time + num hours
+       (old time-range format still works as fallback)
+
+/available  now shows month calendar grid when no date given
+            /available <date>  → hourly timing table per driver
+            /available this week / next week → week grid
+            /available next month → next month calendar
+            /available july / july 2027 → named month calendar
+
+═══════════════════════════════════════════════
+DB TABLES REQUIRED
+───────────────────────────────────────────────
+DriverSessions  — /driverlogin state  (migration 001)
+UserPhones      — /phnum registrations (migration 002)
+═══════════════════════════════════════════════

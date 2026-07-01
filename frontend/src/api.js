@@ -30,3 +30,7 @@ export const getHealth = () =>
   axios.get('/health');
 
 export default api;
+
+// ── Logs ──────────────────────────────────────────────────────────────────────
+export const getLogs = (params) =>
+  api.get('/logs', { params });

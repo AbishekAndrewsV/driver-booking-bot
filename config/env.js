@@ -39,9 +39,18 @@ const envSchema = z.object({
     .min(100, 'GOOGLE_PRIVATE_KEY appears too short — paste the full RSA key')
     .transform((key) => key.replace(/\\n/g, '\n')),
 
+  // Legacy single-calendar field — kept for Googlecalender.js connection check
   GOOGLE_CALENDAR_ID: z
     .string()
     .min(1, 'GOOGLE_CALENDAR_ID is required'),
+
+  // ── Multi-driver calendars ────────────────────────────────────────────────────
+  DRIVER1_NAME: z.string().default('Driver 1'),
+  DRIVER1_CALENDAR_ID: z.string().min(1, 'DRIVER1_CALENDAR_ID is required'),
+
+  DRIVER2_NAME: z.string().default('Driver 2'),
+  // Optional — leave blank to run with one driver only
+  DRIVER2_CALENDAR_ID: z.string().default(''),
 
   DRIVER_TIMEZONE: z
     .string()
@@ -56,7 +65,7 @@ const envSchema = z.object({
 
   DRIVER_WORK_START: z
     .string()
-    .default('08:00')
+    .default('06:00')
     .refine((t) => /^\d{2}:\d{2}$/.test(t), {
       message: 'DRIVER_WORK_START must be in HH:mm format',
     }),
@@ -74,6 +83,14 @@ const envSchema = z.object({
     .transform((val) => parseInt(val, 10))
     .refine((val) => !isNaN(val) && val >= 15 && val <= 480, {
       message: 'DRIVER_MIN_SLOT_MINUTES must be between 15 and 480',
+    }),
+
+  DRIVER_MAX_SLOT_MINUTES: z
+    .string()
+    .default('840')
+    .transform((val) => parseInt(val, 10))
+    .refine((val) => !isNaN(val) && val >= 30 && val <= 840, {
+      message: 'DRIVER_MAX_SLOT_MINUTES must be between 30 and 840',
     }),
 
   // ── SQL Server ───────────────────────────────────────────────────────────────
@@ -99,6 +116,14 @@ if (!parsed.success) {
 }
 
 const env = parsed.data;
+
+// Build the active drivers list — Driver 2 is only included when its calendar ID is set
+const drivers = [
+  { id: 1, name: env.DRIVER1_NAME, calendarId: env.DRIVER1_CALENDAR_ID },
+  ...(env.DRIVER2_CALENDAR_ID
+    ? [{ id: 2, name: env.DRIVER2_NAME, calendarId: env.DRIVER2_CALENDAR_ID }]
+    : []),
+];
 
 const config = {
   port:    env.PORT,
@@ -126,7 +151,11 @@ const config = {
     workStart:      env.DRIVER_WORK_START,
     workEnd:        env.DRIVER_WORK_END,
     minSlotMinutes: env.DRIVER_MIN_SLOT_MINUTES,
+    maxSlotMinutes: env.DRIVER_MAX_SLOT_MINUTES,
   },
+
+  // Array of active driver objects — calendarService uses this for multi-driver queries
+  drivers,
 
   sql: {
     server:   env.SQL_SERVER,
