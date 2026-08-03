@@ -84,6 +84,33 @@ export default function Health() {
             <Row label="Project Number"  value={data.services.googleChat.projectNumber} />
           </Section>
 
+          <Section title="Microsoft Teams">
+            <Row label="Configured" value={data.services.microsoftTeams?.configured ? 'Yes' : 'No'} ok={Boolean(data.services.microsoftTeams?.configured)} />
+            {data.services.microsoftTeams?.appId    && <Row label="App ID"    value={data.services.microsoftTeams.appId} />}
+            {data.services.microsoftTeams?.tenantId && <Row label="Tenant ID" value={data.services.microsoftTeams.tenantId} />}
+            {!data.services.microsoftTeams?.configured && (
+              <Row label="Note" value="Set TEAMS_APP_ID in .env to enable" />
+            )}
+          </Section>
+
+          <Section title="WhatsApp">
+            <Row label="Configured"     value={data.services.whatsapp?.configured ? 'Yes' : 'No'} ok={Boolean(data.services.whatsapp?.configured)} />
+            {data.services.whatsapp?.phoneNumberId && <Row label="Phone Number ID" value={data.services.whatsapp.phoneNumberId} />}
+            {!data.services.whatsapp?.configured && (
+              <Row label="Note" value="Set WHATSAPP_PHONE_NUMBER_ID in .env to enable" />
+            )}
+          </Section>
+
+          <Section title="Telegram">
+            <Row label="Configured" value={data.services.telegram?.configured ? 'Yes' : 'No'} ok={Boolean(data.services.telegram?.configured)} />
+            {data.services.telegram?.configured && data.services.telegram?.username && (
+              <Row label="Bot Username" value={`@${data.services.telegram.username}`} />
+            )}
+            {!data.services.telegram?.configured && (
+              <Row label="Note" value="Set TELEGRAM_BOT_TOKEN in .env to enable" />
+            )}
+          </Section>
+
           <Section title="Google Calendar">
             <Row label="Configured"  value={data.services.googleCalendar.configured ? 'Yes' : 'No'} ok={data.services.googleCalendar.configured} />
             <Row label="Calendar ID" value={data.services.googleCalendar.calendarId} />

@@ -1,12 +1,17 @@
 import { z } from 'zod';
 import {
   getAvailableSlots,
+  getMultiDriverHourlyGrid,
   createBooking,
+  updateBooking,
   cancelBooking,
+  adminCancelBooking,
   getBookingByRef,
   getBookingsByPhone,
   getAllBookings,
+  getAvailableDrivers,
 } from '../services/calendarService.js';
+import config from '../config/env.js';
 import { parseDate } from '../utils/dateParser.js';
 import dayjs from 'dayjs';
 
@@ -32,6 +37,9 @@ const createBookingBodySchema = z.object({
     .regex(/^\+?[\d\s\-()]+$/, 'customerPhone must be a valid phone number')
     .optional(),
   customerName:  z.string().min(1, 'customerName is required').max(100),
+  driverId:      z.number().int().min(1).optional().nullable(),
+  fromAddress:   z.string().max(300).optional().nullable(),
+  toAddress:     z.string().max(300).optional().nullable(),
 }).refine(
   (d) => d.customerEmail || d.customerPhone,
   { message: 'Either customerEmail or customerPhone is required' }
@@ -48,14 +56,22 @@ const formatZodErrors = (zodError) =>
 
 const listAllBookings = async (req, res) => {
   const includePast = req.query.includePast === 'true';
+  const emailFilter = req.query.email?.toLowerCase() ?? null;
+  const nameFilter  = req.query.name?.toLowerCase()  ?? null;
+
   const timeMin = includePast
-    ? dayjs().subtract(30, 'day').toISOString()
+    ? dayjs().subtract(180, 'day').toISOString()
     : dayjs().subtract(7, 'day').toISOString();
   const timeMax = dayjs().add(90, 'day').toISOString();
 
   const result = await getAllBookings(timeMin, timeMax);
   if (!result.success) return fail(res, result.error, 502);
-  return ok(res, { count: result.bookings.length, bookings: result.bookings });
+
+  let bookings = result.bookings;
+  if (emailFilter) bookings = bookings.filter(b => b.customerEmail?.toLowerCase() === emailFilter);
+  if (nameFilter)  bookings = bookings.filter(b => b.customerName?.toLowerCase()  === nameFilter);
+
+  return ok(res, { count: bookings.length, bookings });
 };
 
 const listBookings = async (req, res) => {
@@ -98,19 +114,9 @@ const deleteBooking = async (req, res) => {
 
   const bookingRef = refParsed.data.toUpperCase();
 
-  const bodyParsed = adminCancelSchema.safeParse(req.body);
-  if (!bodyParsed.success) return fail(res, formatZodErrors(bodyParsed.error));
+  const result = await adminCancelBooking(bookingRef);
 
-  const { booking: existingBooking, error: findError } = await getBookingByRef(bookingRef);
-  if (findError)        return fail(res, findError, 502);
-  if (!existingBooking) return fail(res, `No booking found with reference ${bookingRef}`, 404);
-
-  const result = await cancelBooking({
-    bookingRef,
-    customerPhone: existingBooking.customerPhone,
-  });
-
-  if (!result.success) return fail(res, result.error);
+  if (!result.success) return fail(res, result.error, result.error.includes('No booking') ? 404 : 502);
   return ok(res, { message: `Booking ${bookingRef} has been cancelled`, booking: result.booking });
 };
 
@@ -134,18 +140,79 @@ const checkAvailability = async (req, res) => {
   });
 };
 
+const updateBookingAdmin = async (req, res) => {
+  const refParsed = bookingRefSchema.safeParse(req.params.ref);
+  if (!refParsed.success) return fail(res, refParsed.error.issues[0].message);
+
+  const bodySchema = z.object({
+    customerName:  z.string().min(1).max(100).optional(),
+    customerEmail: z.string().email().optional().nullable(),
+    customerPhone: z.string().regex(/^\+?[\d\s\-()]+$/).optional().nullable(),
+    platform:      z.enum(['google-chat', 'teams', 'whatsapp', 'telegram', 'rest']).optional(),
+  }).refine(d => Object.keys(d).length > 0, { message: 'At least one field required' });
+
+  const bodyParsed = bodySchema.safeParse(req.body);
+  if (!bodyParsed.success) return fail(res, formatZodErrors(bodyParsed.error));
+
+  const result = await updateBooking(refParsed.data.toUpperCase(), bodyParsed.data);
+  if (!result.success) return fail(res, result.error);
+  return ok(res, { booking: result.booking });
+};
+
 const createBookingAdmin = async (req, res) => {
   const bodyParsed = createBookingBodySchema.safeParse(req.body);
   if (!bodyParsed.success) return fail(res, formatZodErrors(bodyParsed.error));
 
-  const { startISO, endISO, customerEmail, customerPhone, customerName } = bodyParsed.data;
+  const { startISO, endISO, customerEmail, customerPhone, customerName, driverId, fromAddress, toAddress } = bodyParsed.data;
 
   if (new Date(endISO) <= new Date(startISO)) return fail(res, 'endISO must be after startISO');
   if (new Date(startISO) <= new Date())        return fail(res, 'startISO must be in the future');
 
-  const result = await createBooking({ startISO, endISO, customerEmail, customerPhone, customerName });
+  const available = await getAvailableDrivers(startISO, endISO);
+
+  let driver;
+  if (driverId) {
+    const requested = config.drivers.find(d => d.id === driverId);
+    if (!requested) return fail(res, `Driver ${driverId} is not configured.`);
+    const isFree = available.some(d => d.id === driverId);
+    if (!isFree) {
+      const others = available.filter(d => d.id !== driverId).map(d => d.name).join(', ');
+      return fail(res, `${requested.name} is busy for that slot.${others ? ` Available: ${others}.` : ' No drivers available.'}`);
+    }
+    driver = requested;
+  } else {
+    driver = available[0];
+    if (!driver) return fail(res, 'No driver available for that slot.');
+  }
+
+  const result = await createBooking({
+    startISO, endISO, customerEmail, customerPhone, customerName,
+    calendarId: driver.calendarId, driverId: driver.id, driverName: driver.name,
+    platform: 'rest', fromAddress: fromAddress ?? null, toAddress: toAddress ?? null,
+  });
   if (!result.success) return fail(res, result.error);
   return ok(res, { booking: result.booking }, 201);
+};
+
+const driverAvailability = async (req, res) => {
+  const date = req.query.date ?? dayjs().format('YYYY-MM-DD');
+  const result = await getMultiDriverHourlyGrid(date);
+  if (!result.success) return fail(res, result.error, 502);
+  return ok(res, { dateDisplay: result.dateDisplay, grid: result.grid, drivers: result.drivers });
+};
+
+const weeklyDriverAvailability = async (req, res) => {
+  const weekStart = req.query.weekStart ?? dayjs().startOf('isoWeek').format('YYYY-MM-DD');
+  const days = Array.from({ length: 7 }, (_, i) =>
+    dayjs(weekStart).add(i, 'day').format('YYYY-MM-DD')
+  );
+  const results = await Promise.all(days.map(d => getMultiDriverHourlyGrid(d)));
+  const failed  = results.find(r => !r.success);
+  if (failed) return fail(res, failed.error, 502);
+  return ok(res, {
+    drivers: results[0].drivers,
+    days: results.map((r, i) => ({ date: days[i], dateDisplay: r.dateDisplay, grid: r.grid })),
+  });
 };
 
 export {
@@ -154,5 +221,8 @@ export {
   getBooking,
   deleteBooking,
   checkAvailability,
+  driverAvailability,
+  weeklyDriverAvailability,
   createBookingAdmin,
+  updateBookingAdmin,
 };

@@ -3,7 +3,7 @@ import { getHealth, getAllBookings } from '../api.js';
 import {
   Activity, Bot, Clock, Server, CalendarDays,
   TrendingUp, RefreshCw, CheckCircle2, AlertCircle,
-  Zap, ArrowUpRight,
+  Zap, ArrowUpRight, MessageSquare, Cpu, Phone, Send,
 } from 'lucide-react';
 import dayjs from 'dayjs';
 import PageHeader from '../components/PageHeader.jsx';
@@ -98,6 +98,83 @@ function StatCard({ icon: Icon, label, value, sub, color, loading, isCount, dela
   );
 }
 
+// ── Platform status card ──────────────────────────────────────────────────────
+function PlatformStatusCard({ icon: Icon, label, color, configured, sub, loading, delay = 0 }) {
+  return (
+    <div
+      className="animate-fade-up"
+      style={{
+        animationDelay: `${delay}ms`,
+        borderRadius: 16, padding: 20, position: 'relative', overflow: 'hidden',
+        background: configured
+          ? `linear-gradient(135deg, ${color}30 0%, ${color}10 60%, rgba(255,255,255,0.02) 100%)`
+          : 'linear-gradient(135deg, rgba(255,255,255,0.03) 0%, rgba(255,255,255,0.01) 100%)',
+        border: `1px solid ${configured ? color + '70' : 'rgba(255,255,255,0.07)'}`,
+        boxShadow: configured ? `0 0 24px ${color}22, inset 0 1px 0 ${color}25` : 'none',
+        transition: 'transform 0.2s, box-shadow 0.2s',
+      }}
+      onMouseEnter={e => {
+        e.currentTarget.style.transform = 'translateY(-2px)';
+        if (configured) e.currentTarget.style.boxShadow = `0 8px 32px ${color}40, inset 0 1px 0 ${color}35`;
+        else e.currentTarget.style.boxShadow = '0 8px 32px rgba(0,0,0,0.4)';
+      }}
+      onMouseLeave={e => {
+        e.currentTarget.style.transform = 'translateY(0)';
+        e.currentTarget.style.boxShadow = configured ? `0 0 24px ${color}22, inset 0 1px 0 ${color}25` : 'none';
+      }}
+    >
+      {/* Watermark icon */}
+      <div style={{ position: 'absolute', bottom: -10, right: -10, opacity: configured ? 0.18 : 0.04 }}>
+        <Icon size={80} color={configured ? color : '#fff'} />
+      </div>
+
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 14 }}>
+        <div style={{
+          width: 38, height: 38, borderRadius: 10, flexShrink: 0,
+          background: configured ? `${color}35` : 'rgba(255,255,255,0.05)',
+          border: `1px solid ${configured ? color + '60' : 'rgba(255,255,255,0.08)'}`,
+          display: 'flex', alignItems: 'center', justifyContent: 'center',
+          boxShadow: configured ? `0 0 12px ${color}40` : 'none',
+        }}>
+          <Icon size={17} color={configured ? color : 'rgba(255,255,255,0.2)'} />
+        </div>
+        {loading ? (
+          <div className="skeleton" style={{ height: 16, width: 60 }} />
+        ) : (
+          <div style={{
+            display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, fontWeight: 700,
+            color: configured ? color : 'rgba(255,255,255,0.2)',
+            textShadow: configured ? `0 0 12px ${color}` : 'none',
+          }}>
+            {configured
+              ? <CheckCircle2 size={12} color={color} />
+              : <AlertCircle size={12} color="rgba(255,255,255,0.15)" />}
+            {configured ? 'Active' : 'Inactive'}
+          </div>
+        )}
+      </div>
+
+      <div style={{
+        fontSize: 10, fontWeight: 700, letterSpacing: '0.1em', textTransform: 'uppercase', marginBottom: 4,
+        color: configured ? 'rgba(255,255,255,0.9)' : 'rgba(255,255,255,0.25)',
+      }}>
+        {label}
+      </div>
+
+      {loading ? (
+        <div className="skeleton" style={{ height: 11, width: '70%' }} />
+      ) : (
+        <div style={{
+          fontSize: 10, fontFamily: 'monospace', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
+          color: configured ? `${color}cc` : 'rgba(255,255,255,0.18)',
+        }}>
+          {sub}
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ── Service row ───────────────────────────────────────────────────────────────
 function ServiceRow({ label, ok, loading }) {
   return (
@@ -117,6 +194,25 @@ function ServiceRow({ label, ok, loading }) {
     </div>
   );
 }
+
+// ── Platform pill ─────────────────────────────────────────────────────────────
+const PLATFORM_STYLE = {
+  'google-chat': { label: 'GChat',    bg: 'rgba(26,115,232,0.18)',  color: '#6aa3f5',  border: 'rgba(26,115,232,0.3)'  },
+  'teams':       { label: 'Teams',    bg: 'rgba(98,100,167,0.18)',  color: '#8b8fd8',  border: 'rgba(98,100,167,0.35)' },
+  'whatsapp':    { label: 'WA',       bg: 'rgba(37,211,102,0.15)', color: '#4ade80',  border: 'rgba(37,211,102,0.3)'  },
+  'rest':        { label: 'Admin',    bg: 'rgba(245,158,11,0.15)', color: '#fbbf24',  border: 'rgba(245,158,11,0.3)'  },
+  'telegram':    { label: 'Telegram', bg: 'rgba(44,165,224,0.15)', color: '#60c4f0',  border: 'rgba(44,165,224,0.3)'  },
+};
+const PlatformPill = ({ platform }) => {
+  const s = PLATFORM_STYLE[platform] ?? { label: platform ?? 'Unknown', bg: 'rgba(255,255,255,0.06)', color: 'rgba(255,255,255,0.4)', border: 'rgba(255,255,255,0.1)' };
+  return (
+    <span style={{
+      fontSize: 9, fontWeight: 700, padding: '2px 6px', borderRadius: 4,
+      background: s.bg, color: s.color, border: `1px solid ${s.border}`,
+      letterSpacing: '0.04em', textTransform: 'uppercase', flexShrink: 0,
+    }}>{s.label}</span>
+  );
+};
 
 // ── Booking row ───────────────────────────────────────────────────────────────
 function BookingRow({ b, i }) {
@@ -148,6 +244,7 @@ function BookingRow({ b, i }) {
         <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.5)' }}>{dayjs(b.startISO).format('D MMM')}</div>
         <div style={{ fontSize: 10, color: 'rgba(255,255,255,0.25)' }}>{dayjs(b.startISO).format('h:mm A')}</div>
       </div>
+      <PlatformPill platform={b.platform} />
       <span className="badge badge-green">confirmed</span>
     </div>
   );
@@ -178,8 +275,11 @@ export default function Dashboard() {
 
   useEffect(() => { load(); }, []);
 
-  const today    = dayjs().format('YYYY-MM-DD');
-  const todayN   = bookings.filter(b => dayjs(b.startISO).format('YYYY-MM-DD') === today).length;
+  const today      = dayjs().format('YYYY-MM-DD');
+  const todayRides = bookings
+    .filter(b => dayjs(b.startISO).format('YYYY-MM-DD') === today)
+    .sort((a, b) => new Date(a.startISO) - new Date(b.startISO));
+  const todayN   = todayRides.length;
   const weekN    = bookings.filter(b => dayjs(b.startISO).isAfter(dayjs().startOf('week'))).length;
 
   return (
@@ -208,12 +308,114 @@ export default function Dashboard() {
         </div>
       )}
 
-      {/* Stat cards */}
+      {/* Stat cards — 3 system cards */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 14 }}>
+        <StatCard icon={Activity}     label="Server Status"    value={health ? 'Online' : healthError ? 'Offline' : '—'} sub={health?.environment}                   color="green"  loading={loading && !health} delay={0}   />
+        <StatCard icon={CalendarDays} label="Today's Bookings" value={todayN}  sub={`${weekN} this week · ${bookings.length} total`}                                 color="purple" loading={loading} isCount delay={80}  />
+        <StatCard icon={Clock}        label="Uptime"           value={health?.uptime?.human ?? '—'} sub="since last restart"                                          color="blue"   loading={loading && !health} delay={160} />
+      </div>
+
+      {/* Today's Rides strip */}
+      {(loading || todayRides.length > 0) && (
+        <div style={{
+          borderRadius: 16, padding: '14px 20px',
+          background: 'linear-gradient(135deg, rgba(177,59,255,0.08) 0%, rgba(59,130,246,0.06) 100%)',
+          border: '1px solid rgba(177,59,255,0.15)',
+        }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
+            <Zap size={13} color="#B13BFF" />
+            <span style={{ fontSize: 12, fontWeight: 700, color: 'rgba(255,255,255,0.7)', letterSpacing: '0.06em', textTransform: 'uppercase' }}>
+              Today's Rides
+            </span>
+            {!loading && (
+              <span style={{
+                fontSize: 10, fontWeight: 700, padding: '2px 7px', borderRadius: 20,
+                background: 'rgba(177,59,255,0.2)', color: '#B13BFF',
+              }}>{todayN}</span>
+            )}
+          </div>
+          {loading ? (
+            <div style={{ display: 'flex', gap: 10 }}>
+              {[...Array(3)].map((_, i) => (
+                <div key={i} className="skeleton" style={{ height: 60, flex: 1, borderRadius: 10 }} />
+              ))}
+            </div>
+          ) : (
+            <div style={{ display: 'flex', gap: 10, overflowX: 'auto', paddingBottom: 2 }}>
+              {todayRides.map((b, i) => {
+                const now    = dayjs();
+                const start  = dayjs(b.startISO);
+                const end    = dayjs(b.endISO);
+                const active = now.isAfter(start) && now.isBefore(end);
+                const done   = now.isAfter(end);
+                return (
+                  <div key={b.bookingRef} style={{
+                    flexShrink: 0, minWidth: 160, padding: '10px 14px', borderRadius: 12,
+                    background: active ? 'rgba(177,59,255,0.18)' : done ? 'rgba(255,255,255,0.03)' : 'rgba(255,255,255,0.05)',
+                    border: active ? '1px solid rgba(177,59,255,0.4)' : '1px solid rgba(255,255,255,0.07)',
+                    boxShadow: active ? '0 0 20px rgba(177,59,255,0.2)' : 'none',
+                  }}>
+                    {active && (
+                      <div style={{ fontSize: 9, fontWeight: 700, color: '#B13BFF', letterSpacing: '0.1em', marginBottom: 4 }}>● ACTIVE NOW</div>
+                    )}
+                    <div style={{ fontSize: 13, fontWeight: 700, color: done ? 'rgba(255,255,255,0.35)' : '#fff', marginBottom: 2 }}>
+                      {start.format('h:mm A')}
+                    </div>
+                    <div style={{ fontSize: 10, color: 'rgba(255,255,255,0.35)', marginBottom: 6 }}>
+                      → {end.format('h:mm A')}
+                    </div>
+                    <div style={{ fontSize: 11, fontWeight: 600, color: done ? 'rgba(255,255,255,0.3)' : 'rgba(255,255,255,0.65)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                      {b.customerName}
+                    </div>
+                    {b.driverName && (
+                      <div style={{ fontSize: 10, color: 'rgba(255,255,255,0.2)', marginTop: 1 }}>{b.driverName}</div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Platform status strip */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 14 }}>
-        <StatCard icon={Activity}    label="Server Status"   value={health ? 'Online' : healthError ? 'Offline' : '—'} sub={health?.environment}                           color="green"  loading={loading && !health} delay={0}   />
-        <StatCard icon={CalendarDays} label="Today's Bookings" value={todayN}  sub={`${weekN} this week · ${bookings.length} total`}                                         color="purple" loading={loading} isCount delay={80}  />
-        <StatCard icon={Clock}        label="Uptime"           value={health?.uptime?.human ?? '—'} sub="since last restart"                                                  color="blue"   loading={loading && !health} delay={160} />
-        <StatCard icon={Bot}          label="Google Chat"      value={health?.services?.googleChat?.configured ? 'Active' : 'Inactive'} sub={health?.services?.googleChat?.projectNumber ? `Project ${health.services.googleChat.projectNumber}` : undefined} color="gold" loading={loading && !health} delay={240} />
+        <PlatformStatusCard
+          icon={MessageSquare}
+          label="Google Chat"
+          color="#4285f4"
+          configured={Boolean(health?.services?.googleChat?.configured)}
+          sub={health?.services?.googleChat?.projectNumber ? `Project ${health.services.googleChat.projectNumber}` : 'Not configured'}
+          loading={loading && !health}
+          delay={240}
+        />
+        <PlatformStatusCard
+          icon={Cpu}
+          label="Microsoft Teams"
+          color="#6264a7"
+          configured={Boolean(health?.services?.microsoftTeams?.configured)}
+          sub={health?.services?.microsoftTeams?.configured ? `App ${health.services.microsoftTeams.appId}` : 'Set TEAMS_APP_ID in .env'}
+          loading={loading && !health}
+          delay={320}
+        />
+        <PlatformStatusCard
+          icon={Phone}
+          label="WhatsApp"
+          color="#25d366"
+          configured={Boolean(health?.services?.whatsapp?.configured)}
+          sub={health?.services?.whatsapp?.configured ? `Number ID ${health.services.whatsapp.phoneNumberId}` : 'Set WHATSAPP_ACCESS_TOKEN in .env'}
+          loading={loading && !health}
+          delay={400}
+        />
+        <PlatformStatusCard
+          icon={Send}
+          label="Telegram"
+          color="#2ca5e0"
+          configured={Boolean(health?.services?.telegram?.configured)}
+          sub={health?.services?.telegram?.configured ? `@${health.services.telegram.username}` : 'Set TELEGRAM_BOT_TOKEN in .env'}
+          loading={loading && !health}
+          delay={480}
+        />
       </div>
 
       {/* Content grid */}
@@ -268,7 +470,6 @@ export default function Dashboard() {
               <span style={{ fontSize: 13, fontWeight: 600, color: '#fff' }}>Services</span>
             </div>
             <ServiceRow label="Google Calendar" ok={Boolean(health?.services?.googleCalendar?.configured)} loading={loading && !health} />
-            <ServiceRow label="Google Chat"     ok={Boolean(health?.services?.googleChat?.configured)}     loading={loading && !health} />
             <ServiceRow label="SQL Logging"     ok={true}                                                  loading={false} />
             <ServiceRow label="Server"          ok={Boolean(health)}                                       loading={loading && !health} />
           </div>

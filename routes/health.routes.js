@@ -54,21 +54,32 @@ router.get('/', (_req, res) => {
     environment: config.nodeEnv,
     services: {
       googleCalendar: {
-      configured: Boolean(config.google.privateKey),
-      calendarId: config.google.calendarId,
-  },
-
-    googleChat: {
-      configured: Boolean(config.googleChat.projectNumber),
-      projectNumber: config.googleChat.projectNumber,
+        configured:    Boolean(config.google.privateKey),
+        calendarId:    config.google.calendarId,
+      },
+      googleChat: {
+        configured:    Boolean(config.googleChat.projectNumber),
+        projectNumber: config.googleChat.projectNumber,
+      },
+      microsoftTeams: {
+        configured:    Boolean(config.teams),
+        appId:         config.teams?.appId ?? null,
+      },
+      whatsapp: {
+        configured:    config.whatsapp.configured,
+        phoneNumberId: config.whatsapp.phoneNumberId,
+      },
+      telegram: {
+        configured: Boolean(config.telegram?.token),
+        username:   config.telegram?.username ?? null,
+      },
+      drivers:        config.drivers.map(({ id, name, calendarId }) => ({ id, name, calendarId })),
+      driver: {
+        timezone:      config.driver.timezone,
+        workingHours:  `${config.driver.workStart} – ${config.driver.workEnd}`,
+        minSlotMinutes: config.driver.minSlotMinutes,
+      },
     },
-
-    driver: {
-      timezone: config.driver.timezone,
-      workingHours: `${config.driver.workStart} – ${config.driver.workEnd}`,
-      minSlotMinutes: config.driver.minSlotMinutes,
-    },
-},
     memory: {
       // Useful for spotting memory leaks in long-running processes
       heapUsedMB:  Math.round(process.memoryUsage().heapUsed  / 1024 / 1024),

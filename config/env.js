@@ -93,6 +93,31 @@ const envSchema = z.object({
       message: 'DRIVER_MAX_SLOT_MINUTES must be between 30 and 840',
     }),
 
+  // ── Microsoft Teams (optional) ───────────────────────────────────────────────
+  TEAMS_APP_ID:       z.string().default(''),
+  TEAMS_APP_PASSWORD: z.string().default(''),
+
+  // ── WhatsApp (optional) ──────────────────────────────────────────────────────
+  // WHATSAPP_VERIFY_TOKEN is needed for webhook verification even before the
+  // full integration is configured — so it is read independently.
+  WHATSAPP_VERIFY_TOKEN:    z.string().default(''),
+  WHATSAPP_ACCESS_TOKEN:    z.string().default(''),
+  WHATSAPP_PHONE_NUMBER_ID: z.string().default(''),
+
+  // ── Telegram (optional) ─────────────────────────────────────────────────────
+  TELEGRAM_BOT_TOKEN:    z.string().default(''),
+  TELEGRAM_BOT_USERNAME: z.string().default(''),
+
+  // ── Google Maps Geocoding (zone detection) ──────────────────────────────────
+  GOOGLE_MAPS_API_KEY: z.string().default(''),
+
+  // ── SMTP / Email (for /login OTP) ───────────────────────────────────────────
+  SMTP_HOST: z.string().default('smtp.office365.com'),
+  SMTP_PORT: z.string().default('587').transform((v) => parseInt(v, 10)),
+  SMTP_USER: z.string().default(''),
+  SMTP_PASS: z.string().default(''),
+  SMTP_FROM: z.string().default(''),
+
   // ── SQL Server ───────────────────────────────────────────────────────────────
   SQL_SERVER: z.string().min(1, 'SQL_SERVER is required'),
   SQL_DATABASE: z.string().min(1, 'SQL_DATABASE is required'),
@@ -144,6 +169,7 @@ const config = {
     serviceAccountEmail: env.GOOGLE_SERVICE_ACCOUNT_EMAIL,
     privateKey:          env.GOOGLE_PRIVATE_KEY,
     calendarId:          env.GOOGLE_CALENDAR_ID,
+    mapsApiKey:          env.GOOGLE_MAPS_API_KEY || null,
   },
 
   driver: {
@@ -156,6 +182,36 @@ const config = {
 
   // Array of active driver objects — calendarService uses this for multi-driver queries
   drivers,
+
+  // Optional platform configs — null when env vars are not set
+  teams: env.TEAMS_APP_ID ? {
+    appId:       env.TEAMS_APP_ID,
+    appPassword: env.TEAMS_APP_PASSWORD,
+  } : null,
+
+  // verifyToken is always exposed so webhook verification works even before
+  // the full WhatsApp integration is configured (ACCESS_TOKEN may still be unset).
+  whatsapp: {
+    verifyToken:   env.WHATSAPP_VERIFY_TOKEN,
+    accessToken:   env.WHATSAPP_ACCESS_TOKEN   || null,
+    phoneNumberId: env.WHATSAPP_PHONE_NUMBER_ID || null,
+    configured:    Boolean(env.WHATSAPP_ACCESS_TOKEN),
+  },
+
+  telegram: env.TELEGRAM_BOT_TOKEN ? {
+    token:      env.TELEGRAM_BOT_TOKEN,
+    username:   env.TELEGRAM_BOT_USERNAME || null,
+    configured: true,
+  } : null,
+
+  smtp: {
+    host:       env.SMTP_HOST,
+    port:       env.SMTP_PORT,
+    user:       env.SMTP_USER   || null,
+    pass:       env.SMTP_PASS   || null,
+    from:       env.SMTP_FROM   || env.SMTP_USER || null,
+    configured: Boolean(env.SMTP_USER),
+  },
 
   sql: {
     server:   env.SQL_SERVER,

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { getAllBookings } from '../api.js';
-import { ChevronLeft, ChevronRight, Loader } from 'lucide-react';
+import { getAllBookings, updateBooking } from '../api.js';
+import { ChevronLeft, ChevronRight, Loader, Pencil, X, Check } from 'lucide-react';
 import PageHeader from '../components/PageHeader.jsx';
 import dayjs from 'dayjs';
 import isoWeek from 'dayjs/plugin/isoWeek.js';
@@ -51,11 +51,19 @@ const blockGeometry = (startISO, endISO) => {
   return { topPx, heightPx };
 };
 
+// ── Driver car icons ──────────────────────────────────────────────────────────
+const carIcon = (driverId) => {
+  if (driverId === 1) return '/car1.png';
+  if (driverId === 2) return '/car2.png';
+  return null;
+};
+
 // ── BookingBlock ──────────────────────────────────────────────────────────────
 function BookingBlock({ booking, onClick }) {
   const c = colorFor(booking.bookingRef);
   const { topPx, heightPx } = blockGeometry(booking.startISO, booking.endISO);
   const isShort = heightPx < 48;
+  const icon    = carIcon(booking.driverId);
 
   return (
     <div
@@ -75,14 +83,20 @@ function BookingBlock({ booking, onClick }) {
     >
       {isShort ? (
         // Very short block — single compact line
-        <p className="text-[10px] font-semibold leading-none truncate" style={{ color: c.border }}>
-          {booking.customerName?.split(' ')[0]} · {fmt12(booking.startISO)}
-        </p>
+        <div className="flex items-center gap-1 min-w-0">
+          {icon && <img src={icon} alt="" style={{ width: 12, height: 12, objectFit: 'contain', opacity: 0.7, flexShrink: 0 }} />}
+          <p className="text-[10px] font-semibold leading-none truncate" style={{ color: c.border }}>
+            {booking.customerName?.split(' ')[0]} · {fmt12(booking.startISO)}
+          </p>
+        </div>
       ) : (
         <>
-          <p className="text-xs font-semibold leading-tight truncate">
-            {booking.customerName?.split(' ')[0] ?? 'Customer'}
-          </p>
+          <div className="flex items-start justify-between gap-1 min-w-0">
+            <p className="text-xs font-semibold leading-tight truncate">
+              {booking.customerName?.split(' ')[0] ?? 'Employee'}
+            </p>
+            {icon && <img src={icon} alt="" style={{ width: 16, height: 16, objectFit: 'contain', opacity: 0.65, flexShrink: 0, marginTop: 1 }} />}
+          </div>
           <p className="text-[10px] leading-tight truncate mt-0.5" style={{ color: c.border }}>
             {fmt12(booking.startISO)} – {fmt12(booking.endISO)}
           </p>
@@ -97,16 +111,70 @@ function BookingBlock({ booking, onClick }) {
   );
 }
 
+const PLATFORM_LABELS = {
+  'google-chat': 'Google Chat',
+  'teams':       'Microsoft Teams',
+  'whatsapp':    'WhatsApp',
+  'rest':        'Admin',
+};
+
 // ── Detail modal ──────────────────────────────────────────────────────────────
-function BookingModal({ booking, onClose }) {
+function BookingModal({ booking, onClose, onUpdated }) {
+  const [editing,  setEditing]  = useState(false);
+  const [saving,   setSaving]   = useState(false);
+  const [saveErr,  setSaveErr]  = useState('');
+  const [form, setForm] = useState({
+    customerName:  '',
+    customerEmail: '',
+    customerPhone: '',
+    platform:      'google-chat',
+  });
+
+  useEffect(() => {
+    if (booking) {
+      setForm({
+        customerName:  booking.customerName  ?? '',
+        customerEmail: booking.customerEmail ?? '',
+        customerPhone: booking.customerPhone ?? '',
+        platform:      booking.platform      ?? 'google-chat',
+      });
+      setEditing(false);
+      setSaveErr('');
+    }
+  }, [booking]);
+
   if (!booking) return null;
   const c = colorFor(booking.bookingRef);
+  const set = (k, v) => setForm(prev => ({ ...prev, [k]: v }));
+
+  const save = async () => {
+    setSaving(true);
+    setSaveErr('');
+    try {
+      const res = await updateBooking(booking.bookingRef, {
+        customerName:  form.customerName.trim()  || undefined,
+        customerEmail: form.customerEmail.trim()  || null,
+        customerPhone: form.customerPhone.trim()  || null,
+        platform:      form.platform,
+      });
+      onUpdated(res.data.data.booking);
+      setEditing(false);
+    } catch (err) {
+      setSaveErr(err?.response?.data?.error ?? 'Failed to save.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const inputCls = 'w-full bg-gray-800 border border-gray-700 text-white rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-blue-500';
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onClick={onClose}>
       <div
         className="bg-[#111318] border border-gray-800 rounded-2xl w-full max-w-sm p-6"
         onClick={e => e.stopPropagation()}
       >
+        {/* Header */}
         <div className="flex items-start justify-between mb-4">
           <div>
             <p className="text-xs text-gray-500 uppercase tracking-widest mb-1">Booking</p>
@@ -114,32 +182,94 @@ function BookingModal({ booking, onClose }) {
               {booking.bookingRef}
             </p>
           </div>
-          <span
-            className="text-xs px-2 py-0.5 rounded-full font-medium mt-1"
-            style={{ backgroundColor: c.bg, color: c.text, border: `1px solid ${c.border}` }}
-          >
-            confirmed
-          </span>
+          <div className="flex items-center gap-2 mt-1">
+            <span
+              className="text-xs px-2 py-0.5 rounded-full font-medium"
+              style={{ backgroundColor: c.bg, color: c.text, border: `1px solid ${c.border}` }}
+            >
+              confirmed
+            </span>
+            <button
+              onClick={() => { setEditing(v => !v); setSaveErr(''); }}
+              className="p-1.5 rounded-lg text-gray-500 hover:text-blue-400 hover:bg-blue-950 transition-colors"
+              title={editing ? 'Cancel edit' : 'Edit booking'}
+            >
+              {editing ? <X size={14} /> : <Pencil size={14} />}
+            </button>
+          </div>
         </div>
-        <dl className="space-y-3 text-sm">
-          {[
-            { label: 'Slot',     value: booking.displaySlot },
-            { label: 'Customer', value: booking.customerName },
-            { label: 'Email',    value: booking.customerEmail, mono: true },
-            { label: 'Phone',    value: booking.customerPhone, mono: true },
-          ].filter(r => r.value).map(({ label, value, mono }) => (
-            <div key={label} className="flex gap-3">
-              <dt className="text-gray-500 w-20 shrink-0">{label}</dt>
-              <dd className={`text-gray-200 ${mono ? 'font-mono' : ''}`}>{value}</dd>
+
+        {saveErr && (
+          <div className="bg-rose-950 border border-rose-800 text-rose-400 text-xs rounded-lg px-3 py-2 mb-3">
+            {saveErr}
+          </div>
+        )}
+
+        {editing ? (
+          /* ── Edit form ── */
+          <div className="space-y-3">
+            <div>
+              <label className="block text-xs text-gray-500 mb-1">Employee Name</label>
+              <input className={inputCls} value={form.customerName}
+                onChange={e => set('customerName', e.target.value)} />
             </div>
-          ))}
-        </dl>
-        <button
-          onClick={onClose}
-          className="mt-6 w-full bg-gray-800 hover:bg-gray-700 text-white text-sm py-2.5 rounded-xl transition-colors"
-        >
-          Close
-        </button>
+            <div>
+              <label className="block text-xs text-gray-500 mb-1">Email</label>
+              <input className={inputCls} type="email" value={form.customerEmail}
+                onChange={e => set('customerEmail', e.target.value)} placeholder="—" />
+            </div>
+            <div>
+              <label className="block text-xs text-gray-500 mb-1">Phone</label>
+              <input className={inputCls} value={form.customerPhone}
+                onChange={e => set('customerPhone', e.target.value)} placeholder="—" />
+            </div>
+            <div>
+              <label className="block text-xs text-gray-500 mb-1">Platform (booked via)</label>
+              <select className={inputCls} value={form.platform}
+                onChange={e => set('platform', e.target.value)}>
+                <option value="google-chat">Google Chat</option>
+                <option value="teams">Microsoft Teams</option>
+                <option value="whatsapp">WhatsApp</option>
+                <option value="rest">Admin (Frontend)</option>
+              </select>
+            </div>
+            <div className="flex gap-2 pt-1">
+              <button onClick={() => setEditing(false)}
+                className="flex-1 bg-gray-800 hover:bg-gray-700 text-white text-sm py-2 rounded-xl transition-colors">
+                Discard
+              </button>
+              <button onClick={save} disabled={saving}
+                className="flex-1 flex items-center justify-center gap-1.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-sm py-2 rounded-xl transition-colors">
+                {saving ? <Loader size={13} className="animate-spin" /> : <Check size={13} />}
+                Save
+              </button>
+            </div>
+          </div>
+        ) : (
+          /* ── Read view ── */
+          <>
+            <dl className="space-y-3 text-sm">
+              {[
+                { label: 'Slot',     value: booking.displaySlot },
+                { label: 'Employee', value: form.customerName },
+                { label: 'Email',    value: form.customerEmail, mono: true },
+                { label: 'Phone',    value: form.customerPhone, mono: true },
+                { label: 'Platform', value: PLATFORM_LABELS[form.platform] ?? form.platform },
+              ].filter(r => r.value).map(({ label, value, mono }) => (
+                <div key={label} className="flex gap-3">
+                  <dt className="text-gray-500 w-20 shrink-0">{label}</dt>
+                  <dd className={`text-gray-200 ${mono ? 'font-mono text-xs' : ''}`}>{value}</dd>
+                </div>
+              ))}
+            </dl>
+            <button
+              onClick={onClose}
+              className="mt-6 w-full bg-gray-800 hover:bg-gray-700 text-white text-sm py-2.5 rounded-xl transition-colors"
+            >
+              Close
+            </button>
+          </>
+        )}
       </div>
     </div>
   );
@@ -358,7 +488,14 @@ export default function CalendarView() {
         </div>
       </div>
 
-      <BookingModal booking={selected} onClose={() => setSelected(null)} />
+      <BookingModal
+        booking={selected}
+        onClose={() => setSelected(null)}
+        onUpdated={(updated) => {
+          setBookings(prev => prev.map(b => b.bookingRef === updated.bookingRef ? updated : b));
+          setSelected(updated);
+        }}
+      />
     </div>
   );
 }

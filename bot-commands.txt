@@ -1,11 +1,11 @@
 BOOKBOT - GOOGLE CHAT BOT — SLASH COMMANDS REGISTRATION
-═══════════════════════════════════════════════
+═══════════════════════════════════════════════════════════
 
 CMD 1
 ─────
 Command ID   : 1
 Command      : /available
-Description  : Check availability — /available · /available today · /available tomorrow · /available DD/MM/YYYY · /available this week · /available next week · /available next month · /available <month> · /available <month> <year>
+Description  : Check driver availability: /available, /available today, /available tomorrow, /available DD/MM/YYYY, /available this week, /available next week, /available next month, /available july, /available august 2026
 Type         : Text response
 Dialog       : No
 
@@ -13,7 +13,7 @@ CMD 2
 ─────
 Command ID   : 2
 Command      : /book
-Description  : Book a ride — /book DD/MM/YYYY 8am 3 (3 hours from 8am). Auto-assigns first available driver.
+Description  : Book a ride: /book today 8am 3 (3 hrs from 8am), /book tomorrow 2pm 2, /book DD/MM/YYYY 9am 4
 Type         : Text response
 Dialog       : No
 
@@ -21,7 +21,7 @@ CMD 3
 ─────
 Command ID   : 3
 Command      : /cancel
-Description  : Cancel booking — /cancel BK-xxxxxxxx or /cancel all
+Description  : Cancel booking: /cancel BK-xxxxxxxx or /cancel all
 Type         : Text response
 Dialog       : No
 
@@ -37,7 +37,7 @@ CMD 5
 ─────
 Command ID   : 5
 Command      : /status
-Description  : Check booking status — /status BK-xxxxxxxx
+Description  : Check booking status: /status BK-xxxxxxxx
 Type         : Text response
 Dialog       : No
 
@@ -45,7 +45,7 @@ CMD 6
 ─────
 Command ID   : 6
 Command      : /help
-Description  : Show all available commands
+Description  : Show all available commands and working hours
 Type         : Text response
 Dialog       : No
 
@@ -69,7 +69,7 @@ CMD 9
 ─────
 Command ID   : 9
 Command      : /phnum
-Description  : Register your phone number — /phnum +91 9876543210. Attached to all future bookings.
+Description  : Register your phone number: /phnum +91 9876543210
 Type         : Text response
 Dialog       : No
 
@@ -77,7 +77,7 @@ CMD 10
 ──────
 Command ID   : 10
 Command      : /driverlogin
-Description  : Driver login — /driverlogin 1 or /driverlogin 2
+Description  : Driver login (driver use only): /driverlogin 1 or /driverlogin 2
 Type         : Text response
 Dialog       : No
 
@@ -85,7 +85,7 @@ CMD 11
 ──────
 Command ID   : 11
 Command      : /driverlogout
-Description  : Driver logout — clears your driver session
+Description  : Driver logout (driver use only)
 Type         : Text response
 Dialog       : No
 
@@ -93,26 +93,35 @@ CMD 12
 ──────
 Command ID   : 12
 Command      : /myslots
-Description  : Driver command — view your own bookings for today and tomorrow (must be logged in via /driverlogin)
+Description  : Driver — view your own scheduled bookings for today
 Type         : Text response
 Dialog       : No
 
-═══════════════════════════════════════════════
-COMMAND FORMAT CHANGES (vs original)
-───────────────────────────────────────────────
-/book  OLD: /book DD/MM/YYYY 8am-11am
-       NEW: /book DD/MM/YYYY 8am 3   ← start time + num hours
-       (old time-range format still works as fallback)
 
-/available  now shows month calendar grid when no date given
-            /available <date>  → hourly timing table per driver
-            /available this week / next week → week grid
-            /available next month → next month calendar
-            /available july / july 2027 → named month calendar
+═══════════════════════════════════════════════════════════
+TELEGRAM BOT — BOTFATHER SETCOMMANDS BLOCK
+═══════════════════════════════════════════════════════════
+Paste this into BotFather after /setcommands:
 
-═══════════════════════════════════════════════
-DB TABLES REQUIRED
-───────────────────────────────────────────────
-DriverSessions  — /driverlogin state  (migration 001)
-UserPhones      — /phnum registrations (migration 002)
-═══════════════════════════════════════════════
+available - Check driver availability for a date or week
+book - Book a ride: /book today 8am 3
+cancel - Cancel a booking: /cancel BK-xxxxxxxx or /cancel all
+mybookings - View your upcoming bookings
+next - Show your next upcoming booking
+status - Check a booking: /status BK-xxxxxxxx
+help - Show all commands
+login - Register with your name & number, or /login CXxxxxxx to return
+emplogin - Employee login: /emplogin your@email.com
+logout - Sign out
+
+═══════════════════════════════════════════════════════════
+CHANGES FROM PREVIOUS VERSION
+───────────────────────────────
+• CMD 2 /book     — updated syntax: now uses start-time + num-hours (/book today 8am 3)
+                    legacy time-range format (/book DD/MM/YYYY 8am-11am) still works
+• CMD 1 /available — added: /available next month, /available <month name>, /available <month> <year>
+• CMD 9  /phnum       — NEW: register customer phone number for bookings
+• CMD 10 /driverlogin — NEW: driver login (selects which driver is active)
+• CMD 11 /driverlogout — NEW: driver logout
+• CMD 12 /myslots     — NEW: driver views their own schedule
+═══════════════════════════════════════════════════════════

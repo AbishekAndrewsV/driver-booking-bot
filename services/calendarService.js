@@ -29,6 +29,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { calendar, calendarId as defaultCalendarId } from '../config/googleCalendar.js';
 import config from '../config/env.js';
 import { formatSlot, formatDate, nowInTz } from '../utils/dateParser.js';
+import { getDriverProfile } from '../models/driverProfile.model.js';
 
 dayjs.extend(utc);
 dayjs.extend(timezone);
@@ -57,6 +58,13 @@ const extractBookingMeta = (event) => {
       customerPhone = null;
     }
 
+    // Also try reading platform from description JSON (written since platform support was added)
+    let descPlatform = null;
+    try {
+      const desc = event?.description ? JSON.parse(event.description) : {};
+      descPlatform = desc.platform ?? null;
+    } catch { /* description may not be valid JSON */ }
+
     return {
       bookingRef:    props.bookingRef,
       customerEmail: customerEmail ?? null,
@@ -64,7 +72,12 @@ const extractBookingMeta = (event) => {
       customerName:  props.customerName ?? 'Customer',
       driverId:      props.driverId ? parseInt(props.driverId, 10) : null,
       driverName:    props.driverName ?? null,
+      fromAddress:   props.fromAddress ?? null,
+      toAddress:     props.toAddress   ?? null,
       calendarId:    props.calendarId ?? null,
+      platform:      props.platform ?? descPlatform ?? 'google-chat',
+      seatNumber:    props.seatNumber ? parseInt(props.seatNumber, 10) : null,
+      totalSeats:    props.totalSeats ? parseInt(props.totalSeats,  10) : null,
     };
   } catch {
     return null;
@@ -88,7 +101,10 @@ const eventToBooking = (event, calId = null) => {
     customerName:  meta.customerName,
     driverId:      meta.driverId,
     driverName:    meta.driverName,
+    fromAddress:   meta.fromAddress ?? null,
+    toAddress:     meta.toAddress   ?? null,
     calendarId:    calId ?? meta.calendarId ?? defaultCalendarId,
+    platform:      meta.platform,
     startISO,
     endISO,
     displaySlot:   formatSlot(startISO, endISO),
@@ -434,26 +450,29 @@ const getMultiDriverHourlyGrid = async (date) => {
       return { success: false, error: 'No drivers are configured.' };
     }
 
-    // One FreeBusy request for all driver calendars
-    const freeBusyResponse = await calendar.freebusy.query({
-      requestBody: {
-        timeMin:  windowStart.toISOString(),
-        timeMax:  windowEnd.toISOString(),
-        timeZone: TZ,
-        items:    drivers.map((d) => ({ id: d.calendarId })),
-      },
-    });
+    // Fetch seat capacity for all drivers
+    const driverSeats = await Promise.all(drivers.map(d => getDriverSeats(d.id)));
 
-    // Parse busy periods per driver
-    const busyByDriver = drivers.map((d) => {
-      const raw = freeBusyResponse.data?.calendars?.[d.calendarId]?.busy ?? [];
-      return raw.map((b) => ({
-        start: dayjs(b.start).tz(TZ),
-        end:   dayjs(b.end).tz(TZ),
-      }));
-    });
+    // Fetch ALL calendar events (not just bookingRef-tagged ones) so that manual
+    // blocks and legacy events are counted — prevents false "available" display.
+    const eventsByDriver = await Promise.all(
+      drivers.map(async d => {
+        try {
+          const res = await calendar.events.list({
+            calendarId:   d.calendarId,
+            timeMin:      windowStart.toISOString(),
+            timeMax:      windowEnd.toISOString(),
+            singleEvents: true,
+            showDeleted:  false,
+            maxResults:   200,
+          });
+          return res.data?.items ?? [];
+        } catch {
+          return [];
+        }
+      })
+    );
 
-    // Build hourly grid rows
     const grid = [];
     for (let h = workStartH; h < workEndH; h++) {
       const slotStart = dayjs.tz(dateStr, TZ).hour(h).minute(0).second(0).millisecond(0);
@@ -462,17 +481,32 @@ const getMultiDriverHourlyGrid = async (date) => {
       const hEndStr   = String(h + 1).padStart(2, '0');
       const label     = `${hStr}:00–${hEndStr}:00`; // en-dash
 
-      const availability = busyByDriver.map(
-        (periods) => !periods.some(
-          (b) => b.start.isBefore(slotEnd) && b.end.isAfter(slotStart)
-        )
-      );
+      // availability[i] = true if driver i has at least one seat free
+      const availability = drivers.map((_, i) => {
+        const taken = eventsByDriver[i].filter(e => {
+          const es = dayjs(e.start?.dateTime ?? e.start?.date);
+          const ee = dayjs(e.end?.dateTime   ?? e.end?.date);
+          return es.isBefore(slotEnd) && ee.isAfter(slotStart);
+        }).length;
+        return taken < driverSeats[i];
+      });
+
+      // seatsLeft[i] = remaining seats for driver i this hour
+      const seatsLeft = drivers.map((_, i) => {
+        const taken = eventsByDriver[i].filter(e => {
+          const es = dayjs(e.start?.dateTime ?? e.start?.date);
+          const ee = dayjs(e.end?.dateTime   ?? e.end?.date);
+          return es.isBefore(slotEnd) && ee.isAfter(slotStart);
+        }).length;
+        return Math.max(0, driverSeats[i] - taken);
+      });
 
       grid.push({
         label,
         slotStartISO: slotStart.toISOString(),
         slotEndISO:   slotEnd.toISOString(),
         availability,
+        seatsLeft,
       });
     }
 
@@ -480,7 +514,7 @@ const getMultiDriverHourlyGrid = async (date) => {
       success:     true,
       dateDisplay: formatDate(windowStart),
       grid,
-      drivers,
+      drivers:     drivers.map((d, i) => ({ ...d, totalSeats: driverSeats[i] })),
     };
   } catch (err) {
     console.error('[calendarService] getMultiDriverHourlyGrid error:', err.message);
@@ -489,23 +523,47 @@ const getMultiDriverHourlyGrid = async (date) => {
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 3. Check slot availability — single calendar
+// 3. Count bookings in a slot + seat assignment helpers
 // ─────────────────────────────────────────────────────────────────────────────
 
-const isSlotAvailable = async (startISO, endISO, calId = defaultCalendarId) => {
+/**
+ * Returns all booking events that overlap with the given time window.
+ * Used for seat-counting instead of FreeBusy.
+ */
+const getBookingsInSlot = async (calId, startISO, endISO) => {
   try {
-    const response = await calendar.freebusy.query({
-      requestBody: {
-        timeMin:  startISO,
-        timeMax:  endISO,
-        timeZone: TZ,
-        items:    [{ id: calId }],
-      },
+    const response = await calendar.events.list({
+      calendarId:   calId,
+      timeMin:      startISO,
+      timeMax:      endISO,
+      singleEvents: true,
+      showDeleted:  false,
+      maxResults:   50,
     });
+    return (response.data?.items ?? [])
+      .filter(e => e.extendedProperties?.private?.bookingRef);
+  } catch (err) {
+    console.error('[calendarService] getBookingsInSlot failed:', err.message);
+    return [];
+  }
+};
 
-    const busy = response.data?.calendars?.[calId]?.busy ?? [];
-    return { available: busy.length === 0 };
+/**
+ * Gets the total seat capacity for a driver (from DB profile, default 4).
+ */
+const getDriverSeats = async (driverId) => {
+  if (!driverId) return 4;
+  const profile = await getDriverProfile(driverId);
+  return profile?.totalSeats ?? 4;
+};
 
+const isSlotAvailable = async (startISO, endISO, calId = defaultCalendarId, driverId = null) => {
+  try {
+    const [events, totalSeats] = await Promise.all([
+      getBookingsInSlot(calId, startISO, endISO),
+      getDriverSeats(driverId),
+    ]);
+    return { available: events.length < totalSeats, takenCount: events.length, totalSeats };
   } catch (err) {
     console.error('[calendarService] isSlotAvailable check failed:', err.message);
     return { available: false, error: 'Could not verify slot availability.' };
@@ -529,28 +587,31 @@ const isSlotAvailable = async (startISO, endISO, calId = defaultCalendarId) => {
  * @returns {Promise<Driver|null>}  Driver object from config.drivers, or null if all busy.
  */
 const findAvailableDriver = async (startISO, endISO) => {
+  const drivers = await getAvailableDrivers(startISO, endISO);
+  if (!drivers.length) return null;
+  // pick randomly among available drivers so neither is always first
+  return drivers[Math.floor(Math.random() * drivers.length)];
+};
+
+/**
+ * Returns all drivers that are free for the given window, in priority order.
+ * @returns {Promise<Driver[]>}
+ */
+const getAvailableDrivers = async (startISO, endISO) => {
   try {
     const drivers = config.drivers;
-    if (!drivers.length) return null;
+    if (!drivers.length) return [];
 
-    const response = await calendar.freebusy.query({
-      requestBody: {
-        timeMin:  startISO,
-        timeMax:  endISO,
-        timeZone: TZ,
-        items:    drivers.map((d) => ({ id: d.calendarId })),
-      },
-    });
-
-    for (const driver of drivers) {
-      const busy = response.data?.calendars?.[driver.calendarId]?.busy ?? [];
-      if (busy.length === 0) return driver;
-    }
-
-    return null;
+    const checks = await Promise.all(
+      drivers.map(async (d) => {
+        const { available } = await isSlotAvailable(startISO, endISO, d.calendarId, d.id);
+        return available ? d : null;
+      })
+    );
+    return checks.filter(Boolean);
   } catch (err) {
-    console.error('[calendarService] findAvailableDriver error:', err.message);
-    return null;
+    console.error('[calendarService] getAvailableDrivers error:', err.message);
+    return [];
   }
 };
 
@@ -573,12 +634,15 @@ const findAvailableDriver = async (startISO, endISO) => {
 const createBooking = async ({
   startISO,
   endISO,
-  customerEmail = null,   // Google Chat sender email (identity / login)
-  customerPhone = null,   // actual phone number registered via /phnum
+  customerEmail = null,
+  customerPhone = null,
   customerName  = 'Customer',
   calendarId:   targetCalId = defaultCalendarId,
   driverId      = null,
   driverName    = null,
+  platform      = 'google-chat',
+  fromAddress   = null,
+  toAddress     = null,
 }) => {
   const now     = nowInTz();
   const startDt = dayjs(startISO).tz(TZ);
@@ -586,25 +650,38 @@ const createBooking = async ({
     return { success: false, error: `⚠️ That time slot is in the past. Please choose a future date and time.` };
   }
 
-  const { available, error: availError } = await isSlotAvailable(startISO, endISO, targetCalId);
+  const { available, takenCount, totalSeats, error: availError } =
+    await isSlotAvailable(startISO, endISO, targetCalId, driverId);
   if (availError) return { success: false, error: availError };
   if (!available) {
     return {
       success: false,
-      error:
-        `⚠️ That slot was just taken by another booking.\n` +
-        `Please check *availability* again and choose a different time.`,
+      error: `⚠️ All ${totalSeats} seats are taken for that slot. Please choose a different time.`,
     };
   }
+
+  // Assign the next available seat number
+  const takenSeats = await getBookingsInSlot(targetCalId, startISO, endISO);
+  const usedSeats  = new Set(takenSeats.map(e => Number(e.extendedProperties?.private?.seatNumber)).filter(Boolean));
+  let seatNumber   = 1;
+  while (usedSeats.has(seatNumber)) seatNumber++;
 
   const bookingRef = generateBookingRef();
 
   const eventPayload = {
-    summary: `🚗 Booking ${bookingRef} — ${customerName}`,
-    description: JSON.stringify(
-      { bookingRef, customerEmail, customerPhone, customerName, driverId, driverName, bookedAt: new Date().toISOString(), source: 'Google Chat Bot' },
-      null, 2
-    ),
+    summary: `🚗 Cab Booking ${bookingRef} — ${customerName} (Seat ${seatNumber})`,
+    description: [
+      `Booking Reference: ${bookingRef}`,
+      `Customer: ${customerName}`,
+      `Seat: ${seatNumber} of ${totalSeats}`,
+      customerPhone ? `Phone: ${customerPhone}` : null,
+      customerEmail ? `Email: ${customerEmail}` : null,
+      driverName    ? `Driver: ${driverName}`   : null,
+      fromAddress   ? `From: ${fromAddress}`    : null,
+      toAddress     ? `To: ${toAddress}`        : null,
+      ``,
+      JSON.stringify({ bookingRef, customerEmail, customerPhone, customerName, driverId, driverName, platform, seatNumber, totalSeats, fromAddress, toAddress, bookedAt: new Date().toISOString() }, null, 2),
+    ].filter(l => l !== null).join('\n'),
     start: { dateTime: startISO, timeZone: TZ },
     end:   { dateTime: endISO,   timeZone: TZ },
     extendedProperties: {
@@ -613,9 +690,14 @@ const createBooking = async ({
         ...(customerEmail && { customerEmail }),
         ...(customerPhone && { customerPhone }),
         customerName,
-        ...(driverId   !== null && { driverId:   String(driverId) }),
-        ...(driverName !== null && { driverName }),
-        calendarId: targetCalId,
+        ...(driverId     !== null && { driverId:   String(driverId) }),
+        ...(driverName   !== null && { driverName }),
+        ...(fromAddress  !== null && { fromAddress }),
+        ...(toAddress    !== null && { toAddress }),
+        calendarId:  targetCalId,
+        platform,
+        seatNumber:  String(seatNumber),
+        totalSeats:  String(totalSeats),
       },
     },
     reminders: {
@@ -626,7 +708,10 @@ const createBooking = async ({
   };
 
   try {
-    const response     = await calendar.events.insert({ calendarId: targetCalId, requestBody: eventPayload });
+    const response = await calendar.events.insert({
+      calendarId:  targetCalId,
+      requestBody: eventPayload,
+    });
     const createdEvent = response.data;
     const booking      = eventToBooking(createdEvent, targetCalId);
 
@@ -687,6 +772,24 @@ const cancelBooking = async ({ bookingRef, customerPhone }) => {
     if (err?.response?.status === 410) return { success: true, booking };
     console.error('[calendarService] Event deletion failed:', err.message);
     return { success: false, error: 'Failed to cancel booking. Please try again.' };
+  }
+};
+
+// Admin cancel — no ownership check, no past-date guard
+const adminCancelBooking = async (bookingRef) => {
+  const { booking, error: findError } = await getBookingByRef(bookingRef);
+  if (findError) return { success: false, error: findError };
+  if (!booking)  return { success: false, error: `No booking found with reference ${bookingRef}.` };
+
+  const targetCalId = booking.calendarId ?? defaultCalendarId;
+  try {
+    await calendar.events.delete({ calendarId: targetCalId, eventId: booking.calEventId });
+    console.log(`[calendarService] 🗑️  Admin cancelled: ${bookingRef}`);
+    return { success: true, booking };
+  } catch (err) {
+    if (err?.response?.status === 410) return { success: true, booking }; // already deleted
+    console.error('[calendarService] adminCancelBooking failed:', err.message);
+    return { success: false, error: 'Failed to cancel booking.' };
   }
 };
 
@@ -902,15 +1005,84 @@ const getDriverBookings = async (calId, startISO, endISO) => {
 // Exports
 // ─────────────────────────────────────────────────────────────────────────────
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Update booking metadata (name, phone, email, platform) in-place
+// ─────────────────────────────────────────────────────────────────────────────
+const updateBooking = async (bookingRef, updates) => {
+  try {
+    const calIds = allCalendarIds();
+    let foundEvent = null;
+    let foundCalId = null;
+
+    for (const calId of calIds) {
+      const match = await searchCalendarForRef(bookingRef, calId);
+      if (match) { foundEvent = match; foundCalId = calId; break; }
+    }
+
+    if (!foundEvent) return { success: false, error: `No booking found with reference ${bookingRef}` };
+
+    const existing = extractBookingMeta(foundEvent);
+    if (!existing) return { success: false, error: 'Could not read existing booking metadata.' };
+
+    const merged = {
+      customerName:  updates.customerName  ?? existing.customerName,
+      customerEmail: updates.customerEmail ?? existing.customerEmail,
+      customerPhone: updates.customerPhone ?? existing.customerPhone,
+      platform:      updates.platform      ?? existing.platform,
+      driverId:      existing.driverId,
+      driverName:    existing.driverName,
+    };
+
+    const patch = {
+      summary: `🚗 Cab Booking ${bookingRef} — ${merged.customerName}`,
+      description: [
+        `Booking Reference: ${bookingRef}`,
+        `Customer: ${merged.customerName}`,
+        merged.customerPhone ? `Phone: ${merged.customerPhone}` : null,
+        merged.customerEmail ? `Email: ${merged.customerEmail}` : null,
+        merged.driverName    ? `Driver: ${merged.driverName}`   : null,
+        ``,
+        JSON.stringify({ bookingRef, ...merged, bookedAt: foundEvent.extendedProperties?.private?.bookedAt ?? new Date().toISOString() }, null, 2),
+      ].filter(l => l !== null).join('\n'),
+      extendedProperties: {
+        private: {
+          ...foundEvent.extendedProperties?.private,
+          customerName:  merged.customerName,
+          customerEmail: merged.customerEmail ?? undefined,
+          customerPhone: merged.customerPhone ?? undefined,
+          platform:      merged.platform,
+        },
+      },
+    };
+
+    const response = await calendar.events.patch({
+      calendarId:  foundCalId,
+      eventId:     foundEvent.id,
+      requestBody: patch,
+      sendUpdates: 'all',
+    });
+
+    const booking = eventToBooking(response.data, foundCalId);
+    console.log(`[calendarService] ✅ Booking updated: ${bookingRef}`);
+    return { success: true, booking };
+  } catch (err) {
+    console.error('[calendarService] updateBooking failed:', err.message);
+    return { success: false, error: 'Failed to update booking. Please try again.' };
+  }
+};
+
 export {
   getAvailableSlots,
   getMonthAvailabilityGrid,
   getWeekAvailabilityGrid,
   getMultiDriverHourlyGrid,
   findAvailableDriver,
+  getAvailableDrivers,
   isSlotAvailable,
   createBooking,
+  updateBooking,
   cancelBooking,
+  adminCancelBooking,
   cancelAllBookings,
   getBookingByRef,
   getBookingsByPhone,

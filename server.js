@@ -9,10 +9,13 @@ import sql from 'mssql';
 import dbConfig from './config/db.js';
 
 // ── Route modules ─────────────────────────────────────────────────────────────
-import chatRoutes    from './routes/chat.routes.js';
-import bookingRoutes from './routes/booking.routes.js';
-import healthRoutes  from './routes/health.routes.js';
-import logsRoutes    from './routes/logs.routes.js';
+import chatRoutes      from './routes/chat.routes.js';
+import bookingRoutes   from './routes/booking.routes.js';
+import healthRoutes    from './routes/health.routes.js';
+import logsRoutes      from './routes/logs.routes.js';
+import platformRoutes  from './routes/platforms.routes.js';
+import usersRoutes     from './routes/users.routes.js';
+import driversRoutes   from './routes/drivers.routes.js';
 
 // ── Middleware ────────────────────────────────────────────────────────────────
 import { errorHandler }    from './middleware/errorHandler.js';
@@ -86,10 +89,13 @@ app.use((_req, res, next) => {
 // ─────────────────────────────────────────────────────────────────────────────
 // 5. Route registration
 // ─────────────────────────────────────────────────────────────────────────────
-app.use('/health',          healthRoutes);
-app.use('/api/v1/chat',     chatRoutes);
-app.use('/api/v1/bookings', bookingRoutes);
-app.use('/api/v1/logs',     logsRoutes);
+app.use('/health',               healthRoutes);
+app.use('/api/v1/chat',          chatRoutes);       // Google Chat webhook (do not rename)
+app.use('/api/v1/bookings',      bookingRoutes);    // Admin REST API + frontend
+app.use('/api/v1/logs',          logsRoutes);
+app.use('/api/v1/platforms',     platformRoutes);   // Teams + WhatsApp
+app.use('/api/v1/users',         usersRoutes);      // Employee directory
+app.use('/api/v1/drivers',       driversRoutes);    // Driver profiles
 
 app.use(notFoundHandler);
 app.use(errorHandler);

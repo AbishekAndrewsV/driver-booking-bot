@@ -1,14 +1,16 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { getAllBookings } from '../api.js';
-import { Search, CalendarDays, BookOpen, LayoutDashboard, Activity, X, ArrowRight } from 'lucide-react';
+import { Search, CalendarDays, BookOpen, LayoutDashboard, Activity, X, ArrowRight, Users, FileText, CalendarCheck } from 'lucide-react';
 import dayjs from 'dayjs';
 
 const STATIC_ACTIONS = [
-  { id: 'nav-dashboard',    label: 'Go to Dashboard',    icon: LayoutDashboard, action: 'nav', to: '/'            },
-  { id: 'nav-bookings',     label: 'Go to Bookings',     icon: BookOpen,         action: 'nav', to: '/bookings'    },
-  { id: 'nav-calendar',     label: 'Go to Calendar',     icon: CalendarDays,     action: 'nav', to: '/calendar'    },
-  { id: 'nav-availability', label: 'Go to Availability', icon: Activity,         action: 'nav', to: '/availability'},
+  { id: 'nav-dashboard', label: 'Go to Dashboard',       icon: LayoutDashboard, action: 'nav', to: '/'          },
+  { id: 'nav-bookings',  label: 'Go to Bookings',        icon: BookOpen,        action: 'nav', to: '/bookings'  },
+  { id: 'nav-availability',  label: 'Go to Availability',    icon: CalendarCheck, action: 'nav', to: '/availability'  },
+  { id: 'nav-employees',     label: 'Go to Employees',       icon: Users,         action: 'nav', to: '/platforms'     },
+  { id: 'nav-logs',      label: 'Go to Logs',            icon: FileText,        action: 'nav', to: '/logs'      },
+  { id: 'nav-health',    label: 'Go to Health',          icon: Activity,        action: 'nav', to: '/health'    },
 ];
 
 export default function CommandPalette({ onClose }) {

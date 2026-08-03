@@ -36,6 +36,8 @@ export const INTENTS = Object.freeze({
   DRIVER_LOGOUT:     'DRIVER_LOGOUT',
   MY_SLOTS:          'MY_SLOTS',
   PHONE_NUMBER:      'PHONE_NUMBER',
+  LOGIN:             'LOGIN',
+  LOGOUT:            'LOGOUT',
   UNKNOWN:           'UNKNOWN',
 });
 
@@ -110,6 +112,13 @@ const COMMAND_PATTERNS = [
     intent:  INTENTS.PHONE_NUMBER,
     pattern: /^\/phnum\s+(\+?[\d\s\-]{7,20})$/i,
     extract: (match) => ({ phoneNumber: match[1].trim() }),
+  },
+
+  // /logout
+  {
+    intent:  INTENTS.LOGOUT,
+    pattern: /^\/logout$/i,
+    extract: () => ({}),
   },
 
   // /status BK-xxxxxxxx
@@ -187,11 +196,11 @@ const COMMAND_PATTERNS = [
     extract: () => ({ dateStr: 'today', noDate: true }),
   },
 
-  // NEW: /book <date> <startTime> <numHours>
-  // e.g.  /book 30/06/2026 8am 3   /book today 2pm 2   /book tomorrow 14:00 4
+  // NEW: /book <date> <startTime> <numHours> [driverId]
+  // e.g.  /book 30/06/2026 8am 3   /book today 2pm 2   /book tomorrow 14:00 4 1
   {
     intent:  INTENTS.BOOK,
-    pattern: /^\/book\s+(tdy|today|tmrw|tomorrow|\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4})\s+(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)\s+(\d{1,2})$/i,
+    pattern: /^\/book\s+(tdy|today|tmrw|tomorrow|\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4})\s+(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)\s+(\d{1,2})(?:\s+(1|2))?$/i,
     extract: (match) => {
       const raw = match[1].toLowerCase();
       const dateStr = raw === 'tdy' ? 'today' : raw === 'tmrw' ? 'tomorrow' : match[1];
@@ -199,6 +208,7 @@ const COMMAND_PATTERNS = [
         dateStr,
         startTime: match[2].trim(),
         numHours:  parseInt(match[3], 10),
+        driverId:  match[4] ? parseInt(match[4], 10) : null,
       };
     },
   },
@@ -246,6 +256,8 @@ const parseMessage = (rawText) => {
 // ── Partial intent detector ───────────────────────────────────────────────────
 
 const detectPartialIntent = (n) => {
+  if (/^\/emplogin/.test(n))     return 'EMPLOGIN_INCOMPLETE';
+  if (/^\/login/.test(n))        return 'LOGIN_INCOMPLETE';
   if (/^\/available/.test(n))    return 'AVAILABILITY_INCOMPLETE';
   if (/^\/book/.test(n))         return 'BOOK_INCOMPLETE';
   if (/^\/cancel/.test(n))       return 'CANCEL_INCOMPLETE';
@@ -258,6 +270,18 @@ const detectPartialIntent = (n) => {
 
 const getCommandHint = (partialIntent) => {
   switch (partialIntent) {
+    case 'EMPLOGIN_INCOMPLETE':
+      return (
+        '🔑 Employee login:\n\n' +
+        '  /emplogin your@email.com\n\n' +
+        '(A 6-digit code will be sent to your email)'
+      );
+    case 'LOGIN_INCOMPLETE':
+      return (
+        '👤 Customer login:\n\n' +
+        '  /login — register with your name & number\n' +
+        '  /login CXxxxxxx — return with your code'
+      );
     case 'AVAILABILITY_INCOMPLETE':
       return (
         '📅 Check availability:\n\n' +
@@ -270,9 +294,9 @@ const getCommandHint = (partialIntent) => {
     case 'BOOK_INCOMPLETE':
       return (
         '📋 Book a slot:\n\n' +
-        '  /book today 8am 3       ← 3 hours from 8am\n' +
-        '  /book tomorrow 2pm 2    ← 2 hours from 2pm\n' +
-        '  /book 10/07/2026 9am 4'
+        '  /book today 8am 3       ← auto-pick driver\n' +
+        '  /book tomorrow 2pm 2 1  ← request Driver 1\n' +
+        '  /book 10/07/2026 9am 4 2  ← request Driver 2'
       );
     case 'CANCEL_INCOMPLETE':
       return (
@@ -315,9 +339,9 @@ const buildHelpMenu = async () => {
     `  /available next week\n` +
     `  /today  (quick check for today)\n\n` +
     `📋 BOOK A SLOT\n` +
-    `  /book today 8am 3         ← 3 hours from 8am\n` +
-    `  /book tomorrow 2pm 2      ← 2 hours from 2pm\n` +
-    `  /book 10/07/2026 9am 4    ← 4 hours from 9am\n\n` +
+    `  /book today 8am 3         ← auto-pick driver\n` +
+    `  /book tomorrow 2pm 2 1    ← request Driver 1\n` +
+    `  /book 10/07/2026 9am 4 2  ← request Driver 2\n\n` +
     `❌ CANCEL\n` +
     `  /cancel BK-3f2504e0\n` +
     `  /cancel all\n\n` +
@@ -329,6 +353,11 @@ const buildHelpMenu = async () => {
     `  /status BK-3f2504e0\n\n` +
     `📱 YOUR PHONE NUMBER\n` +
     `  /phnum +91 9876543210\n\n` +
+    `🔐 LOGIN / LOGOUT\n` +
+    `  /login          ← customer: register with name & number\n` +
+    `  /login CXxxxxxx ← customer: return with your code\n` +
+    `  /emplogin your@email.com  ← employee login\n` +
+    `  /logout\n\n` +
     `🔑 DRIVER COMMANDS\n` +
     `  /driverlogin 1 or /driverlogin 2\n` +
     `  /myslots\n` +

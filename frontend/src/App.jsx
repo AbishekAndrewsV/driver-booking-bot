@@ -1,35 +1,67 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, Suspense } from 'react';
 import { Routes, Route, NavLink, Navigate, useLocation } from 'react-router-dom';
 import {
-  LayoutDashboard, CalendarCheck, BookOpen,
-  Activity, CalendarDays, Search,
-  FileText, Zap,
+  LayoutDashboard, BookOpen,
+  Activity, Search, Zap,
+  FileText, Users, CalendarCheck, UserCheck,
 } from 'lucide-react';
 
-import Dashboard    from './pages/Dashboard.jsx';
-import Bookings     from './pages/Bookings.jsx';
-import Availability from './pages/Availability.jsx';
-import Health       from './pages/Health.jsx';
-import CalendarView from './pages/CalendarView.jsx';
-import Logs         from './pages/Logs.jsx';
+import Dashboard      from './pages/Dashboard.jsx';
+import Bookings       from './pages/Bookings.jsx';
+import Health         from './pages/Health.jsx';
+import Logs           from './pages/Logs.jsx';
+import Platforms      from './pages/Platforms.jsx';
+import Availability   from './pages/Availability.jsx';
+import Customers      from './pages/Customers.jsx';
 import CommandPalette from './components/CommandPalette.jsx';
 
 const NAV = [
   { to: '/',             icon: LayoutDashboard, label: 'Dashboard'    },
-  { to: '/bookings',     icon: BookOpen,         label: 'Bookings'     },
-  { to: '/calendar',     icon: CalendarDays,     label: 'Calendar'     },
-  { to: '/availability', icon: CalendarCheck,    label: 'Availability' },
-  { to: '/logs',         icon: FileText,         label: 'Logs'         },
-  { to: '/health',       icon: Activity,         label: 'Health'       },
+  { to: '/bookings',     icon: BookOpen,        label: 'Bookings'     },
+  { to: '/availability', icon: CalendarCheck,   label: 'Availability' },
+  { to: '/platforms',    icon: Users,           label: 'Employees'    },
+  { to: '/customers',    icon: UserCheck,       label: 'Customers'    },
+  { to: '/logs',         icon: FileText,        label: 'Logs'         },
+  { to: '/health',       icon: Activity,        label: 'Health'       },
 ];
 
 const COLLAPSED_W = '60px';
 const EXPANDED_W  = '220px';
 
+function PageLoader() {
+  return (
+    <div style={{
+      display: 'flex', flexDirection: 'column',
+      alignItems: 'center', justifyContent: 'center',
+      height: '100%', minHeight: 300, gap: 20,
+    }}>
+      <div style={{
+        width: 72, height: 72, borderRadius: 18, overflow: 'hidden',
+        background: '#fff', boxShadow: '0 8px 32px rgba(0,0,0,0.35)',
+        display: 'flex', alignItems: 'center', justifyContent: 'center',
+        animation: 'bb-pulse 1.4s ease-in-out infinite',
+      }}>
+        <img src="/icon.jpg" alt="BookBot" style={{ width: '85%', height: '85%', objectFit: 'contain' }} />
+      </div>
+      <div style={{ textAlign: 'center' }}>
+        <div style={{ fontSize: 15, fontWeight: 800, color: '#FFCC00', letterSpacing: '-0.02em' }}>BookBot</div>
+        <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.4)', marginTop: 4 }}>Please Wait…</div>
+      </div>
+    </div>
+  );
+}
+
 export default function App() {
   const [showPalette, setShowPalette] = useState(false);
   const [hovered,     setHovered]     = useState(false);
+  const [pageLoading, setPageLoading] = useState(false);
   const location = useLocation();
+
+  useEffect(() => {
+    setPageLoading(true);
+    const t = setTimeout(() => setPageLoading(false), 350);
+    return () => clearTimeout(t);
+  }, [location.pathname]);
 
   useEffect(() => {
     const onKey = (e) => {
@@ -110,8 +142,8 @@ export default function App() {
               width: '100%', display: 'flex', alignItems: 'center', gap: 8,
               padding: '7px 10px', borderRadius: 10, cursor: 'pointer',
               background: 'rgba(9,0,64,0.07)', border: '1px solid rgba(9,0,64,0.1)',
-              transition: 'background 0.18s',
-              opacity: open ? 1 : 0, transition: 'opacity 0.2s',
+              transition: 'background 0.18s, opacity 0.2s',
+              opacity: open ? 1 : 0,
               pointerEvents: open ? 'auto' : 'none',
             }}
             onMouseEnter={e => { e.currentTarget.style.background = 'rgba(9,0,64,0.12)'; }}
@@ -215,15 +247,17 @@ export default function App() {
         }} />
 
         <div key={location.pathname} className="page" style={{ padding: 24, position: 'relative', zIndex: 1 }}>
-          <Routes>
+          {pageLoading ? <PageLoader /> : <Routes>
             <Route path="/"             element={<Dashboard />}    />
-            <Route path="/bookings"     element={<Bookings />}     />
-            <Route path="/calendar"     element={<CalendarView />} />
-            <Route path="/availability" element={<Availability />} />
+            <Route path="/bookings"     element={<Bookings />}        />
+            <Route path="/availability"  element={<Availability />}   />
+            <Route path="/schedule"      element={<Availability />}   />
+            <Route path="/platforms"     element={<Platforms />}      />
+            <Route path="/customers"     element={<Customers />}      />
             <Route path="/logs"         element={<Logs />}         />
             <Route path="/health"       element={<Health />}       />
             <Route path="*"             element={<Navigate to="/" replace />} />
-          </Routes>
+          </Routes>}
         </div>
       </main>
 
